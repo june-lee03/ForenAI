@@ -1,14 +1,6 @@
 #gui
 streamlit
 
-# vm
-virtualbox
-vbox-sdk
-pyvbox
-pyvboxmanage
-setuptools
-pywin32
-
 # AI
 openai
 pydantic>=2,<3
