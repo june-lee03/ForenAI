@@ -137,6 +137,16 @@ def require_path(value: StrPath, label: str) -> Path:
     )
 
 
+def require_ova_path(value: StrPath, label: str = "ova_path") -> Path:
+    """외부 VM 입출력은 .ova 단일 포맷만 허용한다."""
+    path = require_path(value, label)
+    if path.suffix.lower() != ".ova":
+        raise ValueError(
+            f"{label}은(는) .ova 파일만 지원합니다. (입력: {path.name!r})"
+        )
+    return path
+
+
 # ============================================================
 # Exceptions
 # ============================================================
@@ -660,12 +670,31 @@ class VBox:
         return Machine(self, name=info.get("name", target), uuid=info.get("UUID", target))
 
     def import_ova(self, ova_path: StrPath, vm_name: str, timeout: int = 600) -> "Machine":
-        path = require_path(ova_path, "ova_path").resolve()
+        path = require_ova_path(ova_path, "ova_path").resolve()
         name = require_non_empty_str(vm_name, "vm_name")
         if not path.is_file():
             raise FileNotFoundError(f"OVA 파일을 찾을 수 없습니다: {path}")
         self.run("import", str(path), "--vsys", "0", "--vmname", name, timeout=timeout)
         return self.find_machine(name)
+
+    def export_ova(
+        self,
+        name_or_id: str,
+        ova_path: StrPath,
+        overwrite: bool = False,
+        timeout: int = 600,
+    ) -> Path:
+        target_vm = require_non_empty_str(name_or_id, "name_or_id")
+        out_path = require_ova_path(ova_path, "ova_path").resolve()
+        if out_path.exists():
+            if not overwrite:
+                raise FileExistsError(f"이미 존재하는 OVA 파일입니다: {out_path}")
+            out_path.unlink()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        self.run("export", target_vm, "--output", str(out_path), timeout=timeout)
+        if not out_path.is_file() or out_path.stat().st_size == 0:
+            raise ForensicError(f"유효한 OVA 파일을 생성하지 못했습니다: {out_path}")
+        return out_path
 
     def create_medium(
         self,
@@ -1623,6 +1652,7 @@ __all__ = [
     "require_positive_int",
     "require_non_empty_str",
     "require_path",
+    "require_ova_path",
     "ForensicError",
     "VBoxCommandError",
     "VMNotFoundError",

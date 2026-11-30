@@ -210,6 +210,26 @@ class VMController:
             mode=BaseSetupMode.COPY,
         )
 
+    def export_base_to_ova(
+        self,
+        base_vm: str | None = None,
+        ova_path: StrPath = "alpine-base.ova",
+        overwrite: bool = False,
+    ) -> JSONDict:
+        """완성된 베이스 VM을 배포 가능한 단일 .ova 파일로 내보낸다."""
+        target_name = require_non_empty_str(base_vm or self.__config.vm_name, "base_vm")
+        machine = self.__vbox.find_machine(target_name)
+        if machine.state != "poweroff":
+            machine.shutdown_gracefully()
+
+        exported = self.__vbox.export_ova(machine.uuid, ova_path, overwrite=overwrite)
+        return {
+            "status": "exported",
+            "vm_name": machine.name,
+            "ova_path": exported.as_posix(),
+            "size_bytes": exported.stat().st_size,
+        }
+
     def prepare_existing_vm(
         self,
         vm_name: str | None = None,

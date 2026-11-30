@@ -432,6 +432,36 @@ class TestCollectorAndController(unittest.TestCase):
             self.assertFalse(store.remove("base-001"))
             self.assertEqual(store.load_all(), [])
 
+    def test_ova_only_import_export_validation(self) -> None:
+        vbox = VBox(vboxmanage_path="VBoxManage")
+        with self.assertRaises(ValueError):
+            vbox.import_ova("disk.vdi", "base-001")
+        with self.assertRaises(ValueError):
+            vbox.export_ova("base-001", "disk.vdi")
+
+        with tempfile.TemporaryDirectory(prefix="forenai_ova_") as tmp:
+            ova_file = Path(tmp) / "alpine-base.ova"
+            mock_vbox = MagicMock()
+            mock_machine = MagicMock()
+            mock_machine.name = "base-001"
+            mock_machine.uuid = "uuid-base-001"
+            mock_machine.state = "poweroff"
+            mock_vbox.find_machine.return_value = mock_machine
+
+            def fake_export(_vm_id, path, overwrite=False):
+                p = Path(path)
+                p.write_bytes(b"mock-ova-content")
+                return p
+
+            mock_vbox.export_ova.side_effect = fake_export
+            ctrl = VMController(config=VMConfig(vm_name="base-001"), vbox=mock_vbox)
+            res = ctrl.export_base_to_ova("base-001", ova_file)
+
+            self.assertEqual(res["status"], "exported")
+            self.assertEqual(res["vm_name"], "base-001")
+            self.assertEqual(res["size_bytes"], len(b"mock-ova-content"))
+            mock_vbox.export_ova.assert_called_once_with("uuid-base-001", ova_file, overwrite=False)
+
 
 if __name__ == "__main__":
     unittest.main()
