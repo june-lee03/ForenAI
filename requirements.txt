@@ -1,7 +1,12 @@
-#gui
+# Forensic
+pyvbox
+pyvboxmanage
+
+# GUI
 streamlit
 
 # AI
 openai
 pydantic>=2,<3
 python-dotenv
+httpx
