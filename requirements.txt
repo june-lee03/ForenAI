@@ -1,5 +1,8 @@
+# Forensic
 pyvbox
 pyvboxmanage
+
+# GUI
 streamlit
 
 # AI
