@@ -1,5 +1,4 @@
-pyvbox
-pyvboxmanage
+#gui
 streamlit
 
 # AI
