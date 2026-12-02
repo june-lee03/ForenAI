@@ -122,8 +122,82 @@ def generate_question_text(action_type, answer_type):
 
     return templates[answer_type]
 
+# AI 질문의 기본 적합성 검사
+def is_valid_question_text(text, action_type, answer_type):
 
-# 실습 문제 표준화
+    import re
+
+    if not isinstance(text, str) or not text.strip():
+        return False
+
+    text = text.strip()
+    lower_text = text.casefold()
+
+    # 지원하지 않는 증거 관련 질문 차단
+    unsupported_keywords = [
+        "usb",
+        "레지스트리",
+        "브라우저",
+        "인터넷 방문",
+        "로그인",
+        "이메일",
+        "비밀번호",
+        "네트워크 접속"
+    ]
+
+    if any(
+        keyword in lower_text
+        for keyword in unsupported_keywords
+    ):
+        return False
+
+    # 실제 파일명 및 경로 노출 방지
+    if ".txt" in lower_text:
+        return False
+
+    # 구체적인 시각 노출 방지
+    if re.search(r"\d{1,2}:\d{2}", text):
+        return False
+
+    # 작업 순서 및 내부 작업 ID 노출 방지
+    if re.search(
+        r"\d+\s*번째|action_id|작업\s*id",
+        lower_text
+    ):
+        return False
+
+    # 정답 유형별 질문 표현 검사
+    answer_keywords = {
+        "filename": ["파일명", "이름", "문서명"],
+        "filepath": ["경로", "위치", "저장 위치"],
+        "timestamp": ["시각", "시간", "언제"]
+    }
+
+    if not any(
+        keyword in text
+        for keyword in answer_keywords[answer_type]
+    ):
+        return False
+
+    # 작업 종류별 관련 표현 검사
+    action_keywords = {
+        "create": ["생성", "작성"],
+        "copy": ["복사", "복제", "동일한 내용"],
+        "move": ["이동", "옮겨"],
+        "rename": ["변경", "바뀐", "최종"],
+        "recycle": ["휴지통", "삭제"]
+    }
+
+    if not any(
+        keyword in text
+        for keyword in action_keywords[action_type]
+    ):
+        return False
+
+    return True
+
+
+# 실습 문제 검증 및 구체적인 질문 유지
 def normalize_questions(scenario):
 
     validate_question_references(scenario)
@@ -135,7 +209,6 @@ def normalize_questions(scenario):
 
     action_positions = {}
     current_counts = Counter()
-
     actions = {}
 
     for action in scenario["actions"]:
@@ -158,12 +231,27 @@ def normalize_questions(scenario):
         action = actions[action_id]
         action_type = action["action"]
 
-        text = generate_question_text(
+        original_text = question.get("question", "")
+
+        # 적합한 AI 질문은 그대로 유지
+        if is_valid_question_text(
+            original_text,
             action_type,
             answer_type
-        )
+        ):
 
-        # 같은 종류의 작업이 여러 개라면 순서 표시
+            text = original_text.strip()
+
+        # 부적합한 질문은 기존 표준 질문으로 대체
+        else:
+
+            text = generate_question_text(
+                action_type,
+                answer_type
+            )
+
+        # 동일한 종류의 작업이 여러 개이면
+        # 기존 작업 구분 방식 유지
         if action_counts[action_type] > 1:
 
             position = action_positions[action_id]
