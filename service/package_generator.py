@@ -64,6 +64,7 @@ def generate_package(
     output_dir: str | None = None,
     base_dir: str | os.PathLike = ".",
     verify_hash: bool = True,
+    solution_data: dict | None = None,
 ) -> dict:
     """학생/교수 ZIP을 만들고 {"student_zip", "teacher_zip"} (상대 경로)을 반환한다.
 
@@ -71,6 +72,10 @@ def generate_package(
     """
     # 1) 검증 (파일을 쓰기 전에 모두 끝낸다)
     answer = generate_answer(scenario, result)  # 증거 없으면 여기서 예외
+    if solution_data is not None:
+        from ai.solution_generator import merge_solutions
+
+        answer = merge_solutions(answer, solution_data)
     case_id = result["case_id"]
     if not _CASE_ID_RE.fullmatch(case_id):
         raise ValueError(f"안전하지 않은 case_id 입니다: {case_id!r}")
