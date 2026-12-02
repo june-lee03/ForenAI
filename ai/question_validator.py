@@ -181,11 +181,26 @@ def is_valid_question_text(text, action_type, answer_type):
 
     # 작업 종류별 관련 표현 검사
     action_keywords = {
-        "create": ["생성", "작성"],
-        "copy": ["복사", "복제", "동일한 내용"],
-        "move": ["이동", "옮겨"],
-        "rename": ["변경", "바뀐", "최종"],
-        "recycle": ["휴지통", "삭제"]
+        "create": [
+            "생성", "작성", "만들어진",
+            "기록된", "포함된"
+        ],
+        "copy": [
+            "복사", "복제", "동일한 내용",
+            "사본", "파생", "같은 내용"
+        ],
+        "move": [
+            "이동", "옮겨", "저장된",
+            "저장 경로", "저장 위치",
+            "보관된", "최종 경로", "최종 위치"
+        ],
+        "rename": [
+            "변경", "바뀐", "최종",
+            "새로운 이름", "새 이름"
+        ],
+        "recycle": [
+            "휴지통", "삭제"
+        ]
     }
 
     if not any(
@@ -197,7 +212,6 @@ def is_valid_question_text(text, action_type, answer_type):
     return True
 
 
-# 실습 문제 검증 및 구체적인 질문 유지
 def normalize_questions(scenario):
 
     validate_question_references(scenario)
@@ -207,21 +221,12 @@ def normalize_questions(scenario):
         for action in scenario["actions"]
     )
 
-    action_positions = {}
-    current_counts = Counter()
-    actions = {}
+    actions = {
+        action["id"]: action
+        for action in scenario["actions"]
+    }
 
-    for action in scenario["actions"]:
-
-        action_type = action["action"]
-
-        current_counts[action_type] += 1
-
-        action_positions[action["id"]] = (
-            current_counts[action_type]
-        )
-
-        actions[action["id"]] = action
+    used_texts = set()
 
     for question in scenario["questions"]:
 
@@ -233,31 +238,61 @@ def normalize_questions(scenario):
 
         original_text = question.get("question", "")
 
-        # 적합한 AI 질문은 그대로 유지
-        if is_valid_question_text(
+        valid_text = is_valid_question_text(
             original_text,
             action_type,
             answer_type
-        ):
+        )
+
+        template = generate_question_text(
+            action_type,
+            answer_type
+        )
+
+        # 동일한 작업이 여러 개 존재하는 경우
+        if action_counts[action_type] > 1:
+
+            if not valid_text:
+                raise ValueError(
+                    f"문제 {question['id']}: "
+                    "사건 단서가 포함된 구체적인 "
+                    "질문을 다시 생성하세요."
+                )
 
             text = original_text.strip()
 
-        # 부적합한 질문은 기존 표준 질문으로 대체
+            # 일반적인 표준 질문 사용 방지
+            if text == template:
+                raise ValueError(
+                    f"문제 {question['id']}: "
+                    "조사 대상 파일을 식별할 수 있도록 "
+                    "키워드나 문서 내용 등의 단서를 "
+                    "질문에 포함하세요."
+                )
+
+        # 동일한 작업이 하나만 존재하는 경우
         else:
 
-            text = generate_question_text(
-                action_type,
-                answer_type
+            if valid_text:
+                text = original_text.strip()
+
+            else:
+                text = template
+
+        # 동일한 질문 문장 중복 방지
+        normalized_text = "".join(
+            text.casefold().split()
+        ).rstrip("?？.")
+
+        if normalized_text in used_texts:
+            raise ValueError(
+                f"문제 {question['id']}: "
+                "동일한 질문이 존재합니다. "
+                "서로 다른 증거를 식별할 수 있도록 "
+                "질문을 구체화하세요."
             )
 
-        # 동일한 종류의 작업이 여러 개이면
-        # 기존 작업 구분 방식 유지
-        if action_counts[action_type] > 1:
-
-            position = action_positions[action_id]
-            label = ACTION_LABELS[action_type]
-
-            text = f"{position}번째 {label} 작업: {text}"
+        used_texts.add(normalized_text)
 
         question["question"] = text
 
