@@ -5,6 +5,8 @@
 !.env.example
 __pycache__/
 *.pyc
+AGENT.*
+.config/
 
 # Generated forensic data
 outputs/
