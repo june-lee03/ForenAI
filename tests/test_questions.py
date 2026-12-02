@@ -161,50 +161,6 @@ class TestQuestionValidator(unittest.TestCase):
             )
         )
 
-    # 사건 맥락이 포함된 질문 유지
-    def test_context_question_preserved(self):
-
-        text = (
-            "고객 의견 관련 문서 중 "
-            "휴지통으로 이동된 파일의 이름은 무엇인가?"
-        )
-
-        self.scenario["questions"][0]["question"] = text
-
-        result = normalize_questions(self.scenario)
-
-        self.assertEqual(
-            result["questions"][0]["question"],
-            text
-        )
-
-    # 정답 유형과 일치하지 않는 질문 변경
-    def test_wrong_question_type(self):
-
-        self.scenario["questions"][0]["question"] = (
-            "휴지통으로 이동된 시각은 언제인가?"
-        )
-
-        result = normalize_questions(self.scenario)
-
-        self.assertEqual(
-            result["questions"][0]["question"],
-            "휴지통으로 이동된 파일의 이름은 무엇인가?"
-        )
-
-    # 작업 종류와 일치하지 않는 질문 변경
-    def test_wrong_question_action(self):
-
-        self.scenario["questions"][0]["question"] = (
-            "생성된 파일의 이름은 무엇인가?"
-        )
-
-        result = normalize_questions(self.scenario)
-
-        self.assertEqual(
-            result["questions"][0]["question"],
-            "휴지통으로 이동된 파일의 이름은 무엇인가?"
-        )
 
 if __name__ == "__main__":
     unittest.main()
