@@ -137,7 +137,7 @@ class TestQuestionValidator(unittest.TestCase):
             result["questions"][0]["question"]
         )
 
-    # 동일 종류의 작업이 여러 개일 때 순서 표시
+        # 동일한 작업이 여러 개일 때 사건 단서 유지
     def test_multiple_actions(self):
 
         self.scenario["actions"].append({
@@ -146,20 +146,41 @@ class TestQuestionValidator(unittest.TestCase):
             "path": "report.txt"
         })
 
+        self.scenario["questions"][0]["question"] = (
+            "고객 의견 문서 중 휴지통으로 이동된 "
+            "파일의 이름은 무엇인가?"
+        )
+
+        self.scenario["questions"][1]["question"] = (
+            "고객 의견 문서가 휴지통으로 "
+            "이동된 시각은 언제인가?"
+        )
+
+        text = (
+            "월별 업무 보고서 중 휴지통으로 "
+            "이동된 파일의 이름은 무엇인가?"
+        )
+
         self.scenario["questions"].append({
             "id": 3,
-            "question": "삭제된 파일의 이름은?",
+            "question": text,
             "answer_type": "filename",
             "action_id": 5
         })
 
         result = normalize_questions(self.scenario)
 
-        self.assertTrue(
-            result["questions"][-1]["question"].startswith(
-                "2번째 휴지통 이동 작업:"
-            )
+        self.assertEqual(
+            result["questions"][-1]["question"],
+            text
         )
+
+        for question in result["questions"]:
+
+            self.assertNotIn(
+                "번째",
+                question["question"]
+            )
 
     # 사건 맥락이 포함된 질문 유지
     def test_context_question_preserved(self):
@@ -205,6 +226,91 @@ class TestQuestionValidator(unittest.TestCase):
             result["questions"][0]["question"],
             "휴지통으로 이동된 파일의 이름은 무엇인가?"
         )
+
+    # 동일 작업에서 모호한 표준 질문 차단
+    def test_ambiguous_question_rejected(self):
+
+        self.scenario["actions"].append({
+            "id": 5,
+            "action": "recycle",
+            "path": "report.txt"
+        })
+
+        self.scenario["questions"][0]["question"] = (
+            "휴지통으로 이동된 파일의 이름은 무엇인가?"
+        )
+
+        with self.assertRaises(ValueError):
+            normalize_questions(self.scenario)
+
+    # 내부 작업 순번 노출 차단
+    def test_action_order_rejected(self):
+
+        self.scenario["actions"].append({
+            "id": 5,
+            "action": "recycle",
+            "path": "report.txt"
+        })
+
+        self.scenario["questions"][0]["question"] = (
+            "1번째 휴지통 이동 작업의 "
+            "파일 이름은 무엇인가?"
+        )
+
+        with self.assertRaises(ValueError):
+            normalize_questions(self.scenario)
+
+    # 서로 다른 작업의 동일 질문 차단
+    def test_duplicate_question_text_rejected(self):
+
+        self.scenario["actions"].append({
+            "id": 5,
+            "action": "recycle",
+            "path": "report.txt"
+        })
+
+        text = (
+            "고객 의견 문서 중 휴지통으로 "
+            "이동된 파일의 이름은 무엇인가?"
+        )
+
+        self.scenario["questions"][0]["question"] = text
+
+        self.scenario["questions"][1]["question"] = (
+            "고객 의견 문서가 휴지통으로 "
+            "이동된 시각은 언제인가?"
+        )
+
+        self.scenario["questions"].append({
+            "id": 3,
+            "question": text,
+            "answer_type": "filename",
+            "action_id": 5
+        })
+
+        with self.assertRaises(ValueError):
+            normalize_questions(self.scenario)
+
+    def test_move_contextual_question(self):
+
+        from ai.question_validator import (
+            is_valid_question_text
+        )
+
+        questions = [
+            "ORION 프로젝트 복사본이 저장된 경로는 무엇인가?",
+            "ORION 문서가 최종적으로 저장된 경로는 무엇인가?",
+            "ORION 관련 문서가 보관된 위치는 어디인가?"
+        ]
+
+        for text in questions:
+            self.assertTrue(
+                is_valid_question_text(
+                    text,
+                    "move",
+                    "filepath"
+                )
+            )
 
 if __name__ == "__main__":
     unittest.main()
