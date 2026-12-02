@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
 
 from service.answer_generator import generate_answer
-from service.grading import grade_answer, parse_iso_utc
+from service.grading import grade_answer
 from service.package_generator import generate_package
+from service.presenter import (
+    action_rows,
+    question_rows,
+    student_answer_rows,
+    teacher_answer_rows,
+)
 
 try:
     from dotenv import load_dotenv
@@ -27,7 +32,6 @@ except ImportError:
     pass
 
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "outputs")
-KST = timezone(timedelta(hours=9))  # UI 시각은 KST로 표시 (명세서 5장)
 
 # ---------------------------------------------------------------- A/B 모듈 로드
 MOCK_NOTES: list[str] = []
@@ -56,13 +60,6 @@ STATUS_LABEL = {"verified": "검증됨", "not_found": "일치 기록 없음", "u
 
 
 # ---------------------------------------------------------------- 보조 함수
-def to_kst(iso_text: str) -> str:
-    try:
-        return parse_iso_utc(iso_text).astimezone(KST).strftime("%Y-%m-%d %H:%M:%S KST")
-    except ValueError:
-        return iso_text
-
-
 def read_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -76,6 +73,17 @@ def list_cases() -> list[str]:
         for p in root.iterdir()
         if (p / "student" / "questions.json").is_file() and (p / "teacher" / "answers.json").is_file()
     )
+
+
+def load_case(case_id: str) -> dict:
+    """outputs/{case_id}/ 에서 사건 자료를 읽는다 (화면 새로고침 후에도 유지)."""
+    root = Path(OUTPUT_DIR) / case_id
+    return {
+        "root": root,
+        "scenario": read_json(root / "scenario.json"),
+        "result": read_json(root / "execution_result.json"),
+        "answer": read_json(root / "teacher" / "answers.json"),
+    }
 
 
 def run_pipeline(objective: str, difficulty: str, progress) -> dict:
@@ -133,56 +141,54 @@ def page_create():
             return
         status = st.empty()
         try:
-            st.session_state["case"] = run_pipeline(objective.strip(), difficulty, status.info)
+            case = run_pipeline(objective.strip(), difficulty, status.info)
+            st.session_state["last_case_id"] = case["result"]["case_id"]
             status.success("생성 완료. '2. 생성 결과' 메뉴에서 확인하세요.")
         except Exception as exc:  # noqa: BLE001 - 모든 실패는 오류로 표시하고 배포 중단
-            st.session_state.pop("case", None)
+            st.session_state.pop("last_case_id", None)
             status.empty()
             st.error(f"사건 생성 실패 (자료 배포 중단): {exc}")
 
 
+def pick_case(label: str):
+    """사건 목록에서 하나를 고른다. 방금 만든 사건이 기본 선택."""
+    cases = list_cases()
+    if not cases:
+        return None
+    last = st.session_state.get("last_case_id")
+    index = cases.index(last) if last in cases else len(cases) - 1
+    return st.selectbox(label, cases, index=index)
+
+
 def page_result():
-    case = st.session_state.get("case")
-    if not case:
+    case_id = pick_case("사건 선택")
+    if not case_id:
         st.info("먼저 '1. 사건 생성'에서 사건을 만드세요.")
         return
-    scenario, result, answer = case["scenario"], case["result"], case["answer"]
-    st.subheader(f"{scenario['case_title']}  (case_id: {result['case_id']})")
+    case = load_case(case_id)
+    scenario, result = case["scenario"], case["result"]
+
+    st.subheader(f"{scenario['case_title']}  (case_id: {case_id})")
     st.write(scenario["description"])
     st.caption(f"목표: {scenario['objective']} / 난이도: {scenario['difficulty']}")
 
-    st.markdown("#### 문제 목록")
-    for q in scenario["questions"]:
-        st.write(f"{q['id']}. {q['question']}")
-
-    st.markdown("#### 교수용 정답지")
-    rows = []
-    for a in answer["answers"]:
-        value = a["expected_value"]
-        shown = f"{value}  ({to_kst(value)})" if a["answer_type"] == "timestamp" else value
-        rows.append({"문제": a["question_id"], "유형": a["answer_type"], "정답": shown,
-                     "근거 종류": a["evidence_type"], "근거 식별자": a["evidence_reference"]})
-    st.dataframe(rows, use_container_width=True)
+    st.markdown("#### 사건 상세 시나리오 (교수용 - 학생에게 배포 금지)")
+    st.markdown("**작업 순서** (이 순서대로 VM에서 실행됩니다)")
+    st.dataframe(action_rows(scenario), use_container_width=True, hide_index=True)
+    st.markdown("**문제와 대상 작업**")
+    st.dataframe(question_rows(scenario), use_container_width=True, hide_index=True)
 
     st.markdown("#### 증거 정보 (교수용)")
     st.code(f"경로: {result['evidence_path']}\nSHA-256: {result['sha256']}")
 
-    col1, col2 = st.columns(2)
-    for col, label, key, name in (
-        (col1, "학생용 ZIP 다운로드", "student_zip", "student_case.zip"),
-        (col2, "교수용 ZIP 다운로드", "teacher_zip", "teacher_answer.zip"),
-    ):
-        data = Path(case["packages"][key]).read_bytes()
-        col.download_button(label, data=data, file_name=name, mime="application/zip")
-    st.caption("학생에게는 학생용 ZIP만 배포하세요.")
+    st.caption("학생용/교수용 ZIP 다운로드와 정답지는 '3. 채점' 메뉴에서 확인합니다.")
 
 
 def page_grade():
-    cases = list_cases()
-    if not cases:
+    case_id = pick_case("사건 선택")
+    if not case_id:
         st.info("채점할 사건이 없습니다. 먼저 사건을 생성하세요.")
         return
-    case_id = st.selectbox("사건 선택", cases)
     root = Path(OUTPUT_DIR) / case_id
     questions = read_json(root / "student" / "questions.json")
     answer = read_json(root / "teacher" / "answers.json")
@@ -205,18 +211,35 @@ def page_grade():
             graded = grade_answer(student, answer)
         except ValueError as exc:
             st.error(f"채점 입력 오류: {exc}")
-            return
-        st.metric("총점", f"{graded['total_score']:.2f} / {graded['max_score']}")
-        st.dataframe(graded["items"], use_container_width=True)
+        else:
+            st.metric("총점", f"{graded['total_score']:.2f} / {graded['max_score']}")
+            st.dataframe(graded["items"], use_container_width=True, hide_index=True)
 
-        mcp = verify_with_mcp(case_id, answer, student)
-        if mcp is not None:
-            st.markdown("#### 원본 근거 조회 (Autopsy MCP)")
-            st.write(f"상태: {STATUS_LABEL.get(mcp['status'], mcp['status'])}")
-            if mcp.get("error"):
-                st.caption(mcp["error"])
-            if mcp.get("records"):
-                st.dataframe(mcp["records"], use_container_width=True)
+            mcp = verify_with_mcp(case_id, answer, student)
+            if mcp is not None:
+                st.markdown("#### 원본 근거 조회 (Autopsy MCP)")
+                st.write(f"상태: {STATUS_LABEL.get(mcp['status'], mcp['status'])}")
+                if mcp.get("error"):
+                    st.caption(mcp["error"])
+                if mcp.get("records"):
+                    st.dataframe(mcp["records"], use_container_width=True, hide_index=True)
+
+    # ---- 채점 아래: 교수용 정답지 / 학생용 답안지 (칸 구분)
+    st.divider()
+    left, right = st.columns(2)
+    with left.container(border=True):
+        st.markdown("##### 교수용 정답지")
+        st.dataframe(teacher_answer_rows(answer), use_container_width=True, hide_index=True)
+        st.download_button("교수용 ZIP 다운로드", data=(root / "teacher_answer.zip").read_bytes(),
+                           file_name="teacher_answer.zip", mime="application/zip",
+                           key=f"{case_id}_teacher_zip")
+    with right.container(border=True):
+        st.markdown("##### 학생용 답안지 (입력한 답안)")
+        st.dataframe(student_answer_rows(items, answer), use_container_width=True, hide_index=True)
+        st.download_button("학생용 ZIP 다운로드", data=(root / "student_case.zip").read_bytes(),
+                           file_name="student_case.zip", mime="application/zip",
+                           key=f"{case_id}_student_zip")
+        st.caption("학생에게는 학생용 ZIP만 배포하세요.")
 
 
 def page_history():
