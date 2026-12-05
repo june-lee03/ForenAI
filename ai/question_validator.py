@@ -1,5 +1,6 @@
-
 from collections import Counter
+
+from ai.evidence_formats import PLANNED_EXTENSIONS
 
 
 # 작업별 지원 가능한 정답 유형
@@ -152,7 +153,7 @@ def is_valid_question_text(text, action_type, answer_type):
         return False
 
     # 실제 파일명 및 경로 노출 방지
-    if ".txt" in lower_text:
+    if any(ext in lower_text for ext in PLANNED_EXTENSIONS):
         return False
 
     # 구체적인 시각 노출 방지

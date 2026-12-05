@@ -1,3 +1,6 @@
+from ai.evidence_formats import get_supported_extensions
+
+
 SCENARIO_TEMPLATES = {
     "information_leak": {
         "name": "기업 내부정보 유출 사건",
@@ -119,33 +122,58 @@ def list_scenario_types():
 
 def build_template_prompt(scenario_type):
     template = get_scenario_template(scenario_type)
+    supported = set(get_supported_extensions())
+    aliases = {"browser_db": ".db", "messenger_db": ".db"}
+    formats = sorted({aliases.get(t, "." + t)
+                      for t in template["evidence_types"]}
+                     & supported)
+    methods = list(template["analysis_methods"])
+    objective = template["objective"]
 
-    keywords = ", ".join(template["keywords"])
-    methods = ", ".join(template["analysis_methods"])
+    if scenario_type == "web_transfer":
+        if ".db" not in supported:
+            objective = "외부 공유 준비와 관련된 문서의 내용, 파일명 및 저장 경로를 조사한다."
+            methods = ["키워드 검색", "문서 내용 비교", "파일 경로 확인"]
+        else:
+            objective = "교육용 합성 사이트 접속 기록과 관련 문서를 비교한다."
+            methods = ["합성 SQLite 기록 분석", "관련 문서 비교", "파일 경로 확인"]
+    elif scenario_type == "messenger_leak":
+        if ".db" not in supported:
+            objective = "외부 공유 대상으로 의심되는 문서와 사본의 내용 및 저장 경로를 조사한다."
+            methods = ["키워드 검색", "파일 내용 비교", "파일 경로 확인"]
+        else:
+            objective = "교육용 합성 메시지 기록과 관련 문서를 비교한다."
+            methods = ["합성 SQLite 기록 분석", "관련 문서 비교", "파일 경로 확인"]
 
     return f"""
 [사건 유형]
-{template["name"]}
+{template['name']}
 
-[사건 배경]
-{template["description"]}
+[사건 배경: 조사 의혹이며 확인된 사실이 아님]
+{template['description']}
 
 [기본 학습 목표]
-{template["objective"]}
+{objective}
 
 [핵심 키워드]
-{keywords}
+{', '.join(template['keywords'])}
+
+[이 사건에서 권장하는 증거 형식]
+{', '.join(formats)}
 
 [목표 분석 방법]
-{methods}
+{', '.join(methods)}
 
 [현재 구현 제한]
-- 실제 생성 파일은 .txt 형식만 사용한다.
-- 기존 JSON 스키마를 유지한다.
-- 기존 파일 작업 유형을 유지한다.
+- 실제 생성 파일은 중앙 증거 형식 지침에서 허용한 형식만 사용한다.
+- 권장 형식은 필수 생성 개수가 아니며 기존 난이도 기준을 유지한다.
+- 기존 JSON 스키마와 파일 작업 유형을 유지한다.
 - 정답 유형은 filename, filepath, timestamp만 사용한다.
+- timestamp는 기존 작업의 파일 생성 또는 휴지통 이동 시각만 묻는다.
 - 지원하지 않는 증거를 실제로 생성했다고 가정하지 않는다.
-- 구현된 증거만으로 해결 가능한 문제를 생성한다.
-- 사건 유형별 배경과 핵심 단서를 반영한다.
-- 확인 가능한 증거와 사건 의혹을 구분한다.
+- 실제 생성된 증거로 해결 가능한 문제만 생성한다.
+- 사건 설명과 학습 목표도 실제 지원 범위에 맞춘다.
+- DB가 지원되더라도 교육용 합성 기록만 생성하며 실제 브라우저나 메신저 수집 기록으로 설명하지 않는다.
+- 합성 기록 내부의 URL, 메시지, 전송 시각은 분석 단서이며 자동 채점 정답으로 요구하지 않는다.
+- 확인 가능한 증거와 사건 의혹을 구분하고 실제 외부 전송을 단정하지 않는다.
 """
