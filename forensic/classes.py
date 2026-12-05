@@ -17,6 +17,8 @@ from urllib.parse import unquote
 
 from dotenv import load_dotenv
 
+from forensic.file_builders import build_evidence_file
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
@@ -1364,7 +1366,7 @@ class LinuxAdapter(OSAdapter):
 
         with tempfile.TemporaryDirectory(prefix="forenai_create_") as tmp:
             host_file = Path(tmp) / filename
-            host_file.write_text(content, encoding="utf-8", newline="\n")
+            build_evidence_file(host_file, content, line_ending="\n")
             self._machine.guest_copyto(
                 host_src=host_file,
                 guest_target_dir=guest_parent,
@@ -1534,7 +1536,7 @@ class WindowsAdapter(OSAdapter):
 
         with tempfile.TemporaryDirectory(prefix="forenai_create_") as tmp:
             host_file = Path(tmp) / filename
-            host_file.write_text(content, encoding="utf-8", newline="\r\n")
+            build_evidence_file(host_file, content, line_ending="\r\n")
             self._machine.guest_copyto(
                 host_src=host_file,
                 guest_target_dir=guest_parent,

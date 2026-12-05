@@ -1,6 +1,7 @@
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, ClassVar, Self
 
 from forensic.classes import (
@@ -12,6 +13,10 @@ from forensic.classes import (
     Status,
     coerce_enum,
     require_positive_int,
+)
+from forensic.file_builders import (
+    SUPPORTED_EXTENSIONS,
+    validate_content_for_extension,
 )
 
 
@@ -58,10 +63,23 @@ def validate_rel_path(path: Any) -> str:
         if stem in RESERVED_NAMES:
             raise ValueError(f"Windows 예약 이름 사용 금지: {part}")
 
-    if not path.lower().endswith(".txt"):
-        raise ValueError(f"현재는 .txt 파일만 지원합니다: {path}")
+    suffix = Path(path).suffix.lower()
+    if suffix not in SUPPORTED_EXTENSIONS:
+        allowed = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+        raise ValueError(f"지원하지 않는 파일 형식입니다: {path} (허용: {allowed})")
 
     return path
+
+
+def _check_extension_preserved(src_rel: str, dst_rel: str, *, allow_extension_change: bool) -> None:
+    if allow_extension_change:
+        return
+    src_ext = Path(src_rel).suffix.lower()
+    dst_ext = Path(dst_rel).suffix.lower()
+    if src_ext != dst_ext:
+        raise ValueError(
+            f"확장자 변경은 허용되지 않습니다: {src_rel} ({src_ext}) -> {dst_rel} ({dst_ext})"
+        )
 
 
 def _check_destination_conflict(
@@ -90,19 +108,31 @@ def _register_parents(norm_path: str, directories: set[str]) -> None:
 class FileOperator:
     """실습 파일 엔티티(LabFile) 상태를 추적하며 VM 내 5종 파일 작업을 안전 실행한다."""
 
-    __slots__ = ("__adapter", "__action_delay_sec", "__files")
+    __slots__ = ("__adapter", "__action_delay_sec", "__allow_extension_change", "__files")
 
     __adapter: OSAdapter
     __action_delay_sec: float
+    __allow_extension_change: bool
     __files: dict[str, LabFile]
 
-    def __init__(self, adapter: OSAdapter, action_delay_sec: float = 1.0) -> None:
+    def __init__(
+        self,
+        adapter: OSAdapter,
+        action_delay_sec: float = 1.0,
+        *,
+        allow_extension_change: bool = False,
+    ) -> None:
         if not isinstance(adapter, OSAdapter):
             raise TypeError(f"adapter는 OSAdapter여야 합니다. (입력: {type(adapter).__name__})")
         if type(action_delay_sec) not in (int, float) or action_delay_sec < 0:
             raise ValueError(f"action_delay_sec는 0 이상이어야 합니다. (입력: {action_delay_sec!r})")
+        if type(allow_extension_change) is not bool:
+            raise TypeError(
+                f"allow_extension_change는 bool이어야 합니다. (입력: {type(allow_extension_change).__name__})"
+            )
         self.__adapter = adapter
         self.__action_delay_sec = float(action_delay_sec)
+        self.__allow_extension_change = allow_extension_change
         self.__files = {}
 
     @property
@@ -110,7 +140,11 @@ class FileOperator:
         return dict(self.__files)
 
     @staticmethod
-    def validate_scenario(scenario: Any) -> list[dict[str, Any]]:
+    def validate_scenario(
+        scenario: Any,
+        *,
+        allow_extension_change: bool = False,
+    ) -> list[dict[str, Any]]:
         """A 담당 검증과 독립적으로 B 담당 VM 실행 전 시나리오와 작업 목록을 재검증한다."""
         if not isinstance(scenario, dict):
             raise ValueError("시나리오는 dict여야 합니다.")
@@ -144,6 +178,7 @@ class FileOperator:
             if act_type == ActionType.CREATE:
                 if "content" not in item or type(item["content"]) is not str:
                     raise ValueError(f"작업 {action_id}: content는 문자열이어야 합니다.")
+                validate_content_for_extension(rel_path, item["content"])
                 _check_destination_conflict(norm_path, existing_files, directories)
                 _register_parents(norm_path, directories)
                 existing_files.add(norm_path)
@@ -155,6 +190,11 @@ class FileOperator:
                     raise ValueError(f"작업 {action_id}: destination 누락")
 
                 dst_path = validate_rel_path(item["destination"])
+                _check_extension_preserved(
+                    rel_path,
+                    dst_path,
+                    allow_extension_change=allow_extension_change,
+                )
                 norm_dst = dst_path.casefold()
                 if norm_path == norm_dst:
                     raise ValueError("원본과 목적지 경로가 동일합니다.")
@@ -181,6 +221,7 @@ class FileOperator:
 
     def task_create(self, action: dict[str, Any]) -> ArtifactMeta:
         rel_path = validate_rel_path(action["path"])
+        validate_content_for_extension(rel_path, action["content"])
         key = rel_path.casefold()
         if key in self.__files:
             raise ValueError(f"이미 존재하는 파일입니다: {rel_path}")
@@ -192,6 +233,7 @@ class FileOperator:
     def task_copy(self, action: dict[str, Any]) -> ArtifactMeta:
         src_rel = validate_rel_path(action["path"])
         dst_rel = validate_rel_path(action["destination"])
+        _check_extension_preserved(src_rel, dst_rel, allow_extension_change=self.__allow_extension_change)
         src_key, dst_key = src_rel.casefold(), dst_rel.casefold()
         if src_key not in self.__files:
             raise ValueError(f"존재하지 않는 원본 파일: {src_rel}")
@@ -205,6 +247,7 @@ class FileOperator:
     def task_move(self, action: dict[str, Any]) -> ArtifactMeta:
         src_rel = validate_rel_path(action["path"])
         dst_rel = validate_rel_path(action["destination"])
+        _check_extension_preserved(src_rel, dst_rel, allow_extension_change=self.__allow_extension_change)
         src_key, dst_key = src_rel.casefold(), dst_rel.casefold()
         if src_key not in self.__files:
             raise ValueError(f"존재하지 않는 원본 파일: {src_rel}")
@@ -220,6 +263,7 @@ class FileOperator:
     def task_rename(self, action: dict[str, Any]) -> ArtifactMeta:
         src_rel = validate_rel_path(action["path"])
         dst_rel = validate_rel_path(action["destination"])
+        _check_extension_preserved(src_rel, dst_rel, allow_extension_change=self.__allow_extension_change)
         if src_rel.casefold().rpartition("/")[0] != dst_rel.casefold().rpartition("/")[0]:
             raise ValueError("rename은 같은 부모 폴더 내에서만 허용됩니다.")
 
