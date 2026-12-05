@@ -14,14 +14,12 @@ class TestEvidenceFormats(unittest.TestCase):
 
     def test_get_extension(self):
         self.assertEqual(
-            get_extension("report.TXT"),
-            ".txt"
+            get_extension("report.TXT"), ".txt"
         )
 
     def test_supported_extensions(self):
         self.assertEqual(
-            get_supported_extensions(),
-            [".txt"]
+            get_supported_extensions(), [".txt"]
         )
 
     def test_supported_file(self):
@@ -41,10 +39,8 @@ class TestEvidenceFormats(unittest.TestCase):
         )
 
     def test_get_evidence_format(self):
-        result = get_evidence_format("report.pdf")
-
         self.assertEqual(
-            result["name"],
+            get_evidence_format("report.pdf")["name"],
             "PDF 문서"
         )
 

@@ -1,3 +1,7 @@
+import csv
+import io
+import json
+
 from pathlib import PurePosixPath
 from copy import deepcopy
 
@@ -15,10 +19,7 @@ EVIDENCE_FORMATS = {
 
     ".pdf": {
         "name": "PDF 문서",
-        "content_rule": (
-            "제목과 본문이 포함된 "
-            "일반 문자열로 작성한다."
-        ),
+        "content_rule": "제목과 본문이 포함된 문자열로 작성한다.",
         "analysis_methods": [
             "문서 내용 분석",
             "파일 형식 식별",
@@ -28,10 +29,7 @@ EVIDENCE_FORMATS = {
 
     ".docx": {
         "name": "Word 문서",
-        "content_rule": (
-            "제목과 문단으로 구성된 "
-            "일반 문자열로 작성한다."
-        ),
+        "content_rule": "제목과 문단으로 구성된 문자열로 작성한다.",
         "analysis_methods": [
             "문서 내용 분석",
             "파일 형식 식별",
@@ -73,16 +71,23 @@ EVIDENCE_FORMATS = {
 }
 
 
-# 실제 포렌식 모듈에서 지원하는 형식
+# 현재 실제 지원하는 확장자
 SUPPORTED_EXTENSIONS = frozenset({
     ".txt"
 })
 
 
-# 정의된 전체 증거 형식
+# 향후 지원할 전체 확장자
 PLANNED_EXTENSIONS = frozenset(
     EVIDENCE_FORMATS.keys()
 )
+
+
+ALLOWED_DB_TABLES = {
+    "records",
+    "browser_history",
+    "messenger_messages"
+}
 
 
 def get_extension(path):
@@ -143,3 +148,152 @@ def build_evidence_prompt():
     ])
 
     return "\n".join(lines)
+
+
+def validate_csv_content(content):
+
+    try:
+        rows = list(
+            csv.reader(
+                io.StringIO(content),
+                strict=True
+            )
+        )
+
+    except csv.Error as error:
+        raise ValueError(
+            "잘못된 CSV 형식입니다."
+        ) from error
+
+    if len(rows) < 2:
+        raise ValueError(
+            "CSV에는 헤더와 데이터가 필요합니다."
+        )
+
+    headers = rows[0]
+    column_count = len(headers)
+
+    if column_count < 2:
+        raise ValueError(
+            "CSV에는 두 개 이상의 열이 필요합니다."
+        )
+
+    if any(not header.strip() for header in headers):
+        raise ValueError(
+            "CSV 헤더가 비어 있습니다."
+        )
+
+    if len(set(h.strip() for h in headers)) != column_count:
+        raise ValueError(
+            "CSV 헤더가 중복되었습니다."
+        )
+
+    for row in rows:
+
+        if len(row) != column_count:
+            raise ValueError(
+                "CSV의 모든 행은 열 개수가 같아야 합니다."
+            )
+
+        for cell in row:
+
+            if cell.lstrip().startswith(
+                ("=", "+", "-", "@")
+            ):
+                raise ValueError(
+                    "CSV에 수식으로 해석될 수 있는 값을 사용할 수 없습니다."
+                )
+
+    return content
+
+
+def validate_db_content(content):
+
+    try:
+        data = json.loads(content)
+
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            "DB content는 JSON 문자열이어야 합니다."
+        ) from error
+
+    if not isinstance(data, dict):
+        raise ValueError(
+            "DB 데이터는 JSON 객체여야 합니다."
+        )
+
+    table = data.get("table", "records")
+
+    if (
+        not isinstance(table, str)
+        or table not in ALLOWED_DB_TABLES
+    ):
+        raise ValueError(
+            "허용되지 않은 DB 테이블입니다."
+        )
+
+    records = data.get("records")
+
+    if not isinstance(records, list) or not records:
+        raise ValueError(
+            "DB records는 비어 있지 않은 리스트여야 합니다."
+        )
+
+    columns = None
+
+    for record in records:
+
+        if not isinstance(record, dict) or not record:
+            raise ValueError(
+                "각 DB 레코드는 JSON 객체여야 합니다."
+            )
+
+        if columns is None:
+            columns = set(record.keys())
+
+        elif set(record.keys()) != columns:
+            raise ValueError(
+                "DB 레코드의 컬럼 구성이 일치하지 않습니다."
+            )
+
+        for value in record.values():
+
+            if not isinstance(
+                value, (str, int, float, bool, type(None))
+            ):
+                raise ValueError(
+                    "DB 값은 기본 데이터 유형이어야 합니다."
+                )
+
+    return content
+
+
+def validate_content(path, content):
+
+    extension = get_extension(path)
+
+    if extension not in EVIDENCE_FORMATS:
+        raise ValueError(
+            f"정의되지 않은 파일 형식: {extension}"
+        )
+
+    if not isinstance(content, str):
+        raise ValueError(
+            "content는 문자열이어야 합니다."
+        )
+
+    if extension == ".txt":
+        return content
+
+    if not content.strip():
+        raise ValueError(
+            "파일 내용이 비어 있습니다."
+        )
+
+    if extension == ".xlsx":
+        return validate_csv_content(content)
+
+    if extension == ".db":
+        return validate_db_content(content)
+
+    return content

@@ -347,6 +347,8 @@ def generate_scenario(
     if template_prompt:
         system_prompt += "\n\n" + template_prompt
 
+    system_prompt += "\n\n" + build_evidence_prompt()
+
     user_prompt = (
         f"실습 목표: {objective}\n"
         f"난이도: {difficulty}\n\n"
