@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import struct
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from forensic import (
     OSAdapter,
     OSFamily,
     Status,
+    SupportedExtension,
     VMConfig,
     VMController,
     VMProfile,
@@ -21,6 +23,7 @@ from forensic import (
 )
 from forensic.classes import DiskFormat, LinuxAdapter, Machine, VBox, WindowsAdapter, coerce_enum
 from forensic.evidence_collector import EvidenceCollector
+from forensic.file_builders import build_evidence_file
 from forensic.file_operations import FileOperator, validate_rel_path
 
 
@@ -461,6 +464,99 @@ class TestCollectorAndController(unittest.TestCase):
             self.assertEqual(res["vm_name"], "base-001")
             self.assertEqual(res["size_bytes"], len(b"mock-ova-content"))
             mock_vbox.export_ova.assert_called_once_with("uuid-base-001", ova_file, overwrite=False)
+
+
+class TestEvidenceFileBuildersAndExtensions(unittest.TestCase):
+    def test_build_all_5_formats_with_korean_and_verify_parsers(self) -> None:
+        from docx import Document
+        from openpyxl import load_workbook
+
+        with tempfile.TemporaryDirectory(prefix="forenai_formats_") as tmp:
+            root = Path(tmp)
+
+            # 1) TXT
+            txt_p = build_evidence_file(root / "memo.txt", "한글 메모\n줄바꿈 테스트")
+            self.assertEqual(txt_p.read_text(encoding="utf-8"), "한글 메모\n줄바꿈 테스트")
+
+            # 2) PDF (한글 + XML 특수문자 < & > 안전 처리)
+            pdf_p = build_evidence_file(
+                root / "secret_contract.pdf",
+                "기밀 계약서\n계약 대상: A & B <기업>\n계약 금액: 50000000원",
+            )
+            pdf_bytes = pdf_p.read_bytes()
+            self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+            self.assertGreater(len(pdf_bytes), 500)
+
+            # 3) DOCX
+            docx_p = build_evidence_file(
+                root / "meeting_report.docx",
+                "내부 회의록\n프로젝트 진행 현황 및 기밀사항",
+            )
+            doc = Document(str(docx_p))
+            self.assertEqual([p.text for p in doc.paragraphs], ["내부 회의록", "프로젝트 진행 현황 및 기밀사항"])
+
+            # 4) XLSX (CSV 파싱 + 수식 인젝션 문자열 셀 강제 저장)
+            xlsx_p = build_evidence_file(
+                root / "customer_list.xlsx",
+                "고객명,계약금액,메모\nA기업,50000000,=SUM(A1:A2)\nB기업,30000000,+HYPERLINK(\"http://evil\")",
+            )
+            wb = load_workbook(str(xlsx_p), data_only=False)
+            ws = wb.active
+            assert ws is not None
+            self.assertEqual(ws["A1"].value, "고객명")
+            self.assertEqual(ws["A2"].value, "A기업")
+            self.assertEqual(ws["C2"].value, "=SUM(A1:A2)")
+            self.assertEqual(ws["C2"].data_type, "s")
+            self.assertEqual(ws["C3"].data_type, "s")
+            wb.close()
+
+            # 5) SQLite DB (JSON -> 고정 테이블 + 합성 메타 테이블)
+            db_json = json.dumps({
+                "table": "browser_history",
+                "records": [
+                    {"url": "https://files.example.com", "visited_at": "2026-12-05T07:30:00Z"},
+                    {"url": "https://mail.example.com", "visited_at": "2026-12-05T07:35:00Z"},
+                ],
+            }, ensure_ascii=False)
+            db_p = build_evidence_file(root / "history.db", db_json)
+            conn = sqlite3.connect(str(db_p))
+            try:
+                rows = conn.execute('SELECT "url", "visited_at" FROM "browser_history" ORDER BY id').fetchall()
+                meta = dict(conn.execute('SELECT "key", "value" FROM "_forenai_meta"').fetchall())
+            finally:
+                conn.close()
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0][0], "https://files.example.com")
+            self.assertEqual(meta["origin"], "synthetic_educational_record")
+
+    def test_reject_invalid_db_payload_and_extension_change_policy(self) -> None:
+        # 잘못된 DB JSON / 허용되지 않은 테이블명 / SQL 인젝션 컬럼명 거부
+        for bad_content in (
+            "NOT JSON",
+            json.dumps({"table": "drop_me; DROP TABLE x;", "records": [{"a": "1"}]}),
+            json.dumps({"records": [{"a; DROP TABLE records;": "1"}]}),
+            json.dumps({"records": []}),
+        ):
+            with self.subTest(bad_content=bad_content):
+                with self.assertRaises(ValueError):
+                    FileOperator.validate_scenario({
+                        "actions": [{"id": 1, "action": "create", "path": "browser/history.db", "content": bad_content}]
+                    })
+
+        # 기본 allow_extension_change=False: .docx -> .pdf 확장자 변경 거부
+        disguise_scenario = {
+            "actions": [
+                {"id": 1, "action": "create", "path": "docs/secret.docx", "content": "기밀"},
+                {"id": 2, "action": "rename", "path": "docs/secret.docx", "destination": "docs/secret.pdf"},
+            ]
+        }
+        with self.assertRaises(ValueError):
+            FileOperator.validate_scenario(disguise_scenario)
+
+        # allow_extension_change=True: 확장자 위장 트릭 허용
+        validated = FileOperator.validate_scenario(disguise_scenario, allow_extension_change=True)
+        self.assertEqual(len(validated), 2)
+        self.assertEqual(SupportedExtension.PDF.value, ".pdf")
 
 
 if __name__ == "__main__":

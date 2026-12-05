@@ -258,13 +258,18 @@ class VMController:
         case_id: str | None = None,
         base_vm: str | None = None,
         os_family: StrEnumInput[OSFamily] | None = None,
+        *,
+        allow_extension_change: bool = False,
     ) -> ExecutionResult:
         """시나리오 재검증 -> 프로파일/설정 해석 -> Linked Clone -> 파일 작업 -> 종료 -> 증거 수집 -> 클론 삭제."""
         cid = require_non_empty_str(case_id, "case_id") if case_id else self.generate_case_id()
         target_base_name = require_non_empty_str(base_vm, "base_vm") if base_vm else self.__config.vm_name
 
         try:
-            actions = FileOperator.validate_scenario(scenario)
+            actions = FileOperator.validate_scenario(
+                scenario,
+                allow_extension_change=allow_extension_change,
+            )
         except (ValueError, TypeError) as exc:
             return ExecutionResult(case_id=cid, status=Status.FAILED, error=str(exc))
 
@@ -305,7 +310,11 @@ class VMController:
             )
             adapter.wait_ready()
 
-            operator = FileOperator(adapter, action_delay_sec=self.__action_delay_sec)
+            operator = FileOperator(
+                adapter,
+                action_delay_sec=self.__action_delay_sec,
+                allow_extension_change=allow_extension_change,
+            )
             results, action_error = operator.execute_actions(actions)
 
             # 디스크 버퍼 flush 및 파일시스템 일관성 확보 후 RAW 추출
