@@ -42,11 +42,25 @@ class TestEvidenceContent(unittest.TestCase):
                 "고객명,금액\nA기업"
             )
 
-    def test_csv_formula(self):
+    def test_csv_formula_as_text(self):
+        content = "고객명,금액\nA기업,=1+1"
+
+        self.assertEqual(
+            validate_content("customers.xlsx", content),
+            content
+        )
+
+    def test_csv_negative_number(self):
+        validate_content(
+            "account.xlsx",
+            "항목,금액\n지출,-50000"
+        )
+
+    def test_duplicate_csv_header(self):
         with self.assertRaises(ValueError):
             validate_content(
-                "customers.xlsx",
-                "고객명,금액\nA기업,=1+1"
+                "report.xlsx",
+                "Name,name\nA,B"
             )
 
     def test_valid_db(self):
@@ -66,7 +80,7 @@ class TestEvidenceContent(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_content(
                 "history.db",
-                '{"table":"unknown","records":[{"id":1}]}'
+                '{"table":"unknown","records":[{"message":"test"}]}'
             )
 
     def test_empty_db_records(self):
@@ -80,7 +94,49 @@ class TestEvidenceContent(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_content(
                 "history.db",
-                '{"records":[{"url":"example.com"},{"id":1}]}'
+                '{"records":[{"url":"example.com"},{"title":"test"}]}'
+            )
+
+    def test_reserved_db_column(self):
+        with self.assertRaises(ValueError):
+            validate_content(
+                "history.db",
+                '{"records":[{"id":1,"message":"test"}]}'
+            )
+
+    def test_duplicate_db_column(self):
+        with self.assertRaises(ValueError):
+            validate_content(
+                "history.db",
+                '{"records":[{"URL":"a","url":"b"}]}'
+            )
+
+    def test_invalid_db_column_name(self):
+        with self.assertRaises(ValueError):
+            validate_content(
+                "history.db",
+                '{"records":[{"접속 주소":"example.com"}]}'
+            )
+
+    def test_file_events_table(self):
+        validate_content(
+            "events.db",
+            '{"table":"file_events",'
+            '"records":[{"filename":"report.pdf"}]}'
+        )
+
+    def test_email_logs_table(self):
+        validate_content(
+            "emails.db",
+            '{"table":"email_logs",'
+            '"records":[{"sender":"user@example.com"}]}'
+        )
+
+    def test_invalid_db_float(self):
+        with self.assertRaises(ValueError):
+            validate_content(
+                "records.db",
+                '{"records":[{"amount":NaN}]}'
             )
 
 

@@ -1,6 +1,8 @@
 import csv
 import io
 import json
+import re
+import math
 
 from pathlib import PurePosixPath
 from copy import deepcopy
@@ -43,7 +45,8 @@ EVIDENCE_FORMATS = {
             "CSV 문자열로 작성한다. "
             "첫 번째 행은 헤더로 사용한다. "
             "모든 행의 열 개수를 동일하게 유지한다. "
-            "수식을 포함하지 않는다."
+            "수식이 아닌 일반 데이터로 작성한다. "
+            "음수 데이터는 사용할 수 있다."
         ),
         "analysis_methods": [
             "표 데이터 분석",
@@ -56,8 +59,11 @@ EVIDENCE_FORMATS = {
         "name": "교육용 SQLite 기록",
         "content_rule": (
             "table과 records를 포함하는 JSON 문자열로 작성한다. "
-            "records, browser_history, messenger_messages "
-            "테이블만 사용한다. "
+            "records, browser_history, messenger_messages, "
+            "file_events, email_logs 테이블만 사용한다. "
+            "컬럼명은 영문 또는 밑줄로 시작하고 영문, 숫자, 밑줄만 사용한다. "
+            "id 및 대소문자만 다른 컬럼명은 금지한다. "
+            "모든 레코드의 컬럼 구성은 동일해야 한다. "
             "SQL 명령어를 포함하지 않는다. "
             "실제 수집 기록이 아닌 교육용 합성 기록이다."
         ),
@@ -86,8 +92,12 @@ PLANNED_EXTENSIONS = frozenset(
 ALLOWED_DB_TABLES = {
     "records",
     "browser_history",
-    "messenger_messages"
+    "messenger_messages",
+    "file_events",
+    "email_logs"
 }
+
+SAFE_SQL_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 
 def get_extension(path):
@@ -183,7 +193,7 @@ def validate_csv_content(content):
             "CSV 헤더가 비어 있습니다."
         )
 
-    if len(set(h.strip() for h in headers)) != column_count:
+    if len(set(h.strip().casefold() for h in headers)) != column_count:
         raise ValueError(
             "CSV 헤더가 중복되었습니다."
         )
@@ -194,15 +204,6 @@ def validate_csv_content(content):
             raise ValueError(
                 "CSV의 모든 행은 열 개수가 같아야 합니다."
             )
-
-        for cell in row:
-
-            if cell.lstrip().startswith(
-                ("=", "+", "-", "@")
-            ):
-                raise ValueError(
-                    "CSV에 수식으로 해석될 수 있는 값을 사용할 수 없습니다."
-                )
 
     return content
 
@@ -248,6 +249,22 @@ def validate_db_content(content):
                 "각 DB 레코드는 JSON 객체여야 합니다."
             )
 
+        normalized_columns = set()
+
+        for column in record:
+            if not SAFE_SQL_IDENT_RE.fullmatch(column):
+                raise ValueError(f"허용되지 않은 DB 컬럼명: {column}")
+
+            normalized = column.casefold()
+
+            if normalized == "id":
+                raise ValueError("id는 자동 생성되는 예약 컬럼입니다.")
+
+            if normalized in normalized_columns:
+                raise ValueError(f"중복된 DB 컬럼명: {column}")
+
+            normalized_columns.add(normalized)
+
         if columns is None:
             columns = set(record.keys())
 
@@ -264,6 +281,9 @@ def validate_db_content(content):
                 raise ValueError(
                     "DB 값은 기본 데이터 유형이어야 합니다."
                 )
+
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("DB 값에 NaN 또는 Infinity를 사용할 수 없습니다.")
 
     return content
 
