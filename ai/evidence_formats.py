@@ -79,9 +79,12 @@ EVIDENCE_FORMATS = {
 
 # 현재 실제 지원하는 확장자
 SUPPORTED_EXTENSIONS = frozenset({
-    ".txt"
+    ".txt",
+    ".pdf",
+    ".docx",
+    ".xlsx",
+    ".db"
 })
-
 
 # 향후 지원할 전체 확장자
 PLANNED_EXTENSIONS = frozenset(

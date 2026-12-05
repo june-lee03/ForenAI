@@ -1,5 +1,7 @@
 import unittest
 
+from unittest.mock import patch
+
 from ai.evidence_formats import (
     get_extension,
     get_supported_extensions,
@@ -19,17 +21,22 @@ class TestEvidenceFormats(unittest.TestCase):
 
     def test_supported_extensions(self):
         self.assertEqual(
-            get_supported_extensions(), [".txt"]
+            set(get_supported_extensions()),
+            {".txt", ".pdf", ".docx", ".xlsx", ".db"}
         )
 
     def test_supported_file(self):
-        self.assertTrue(
-            is_supported_extension("report.txt")
-        )
+        for extension in PLANNED_EXTENSIONS:
+            with self.subTest(extension=extension):
+                self.assertTrue(
+                    is_supported_extension(
+                        "report" + extension
+                    )
+                )
 
     def test_unsupported_file(self):
         self.assertFalse(
-            is_supported_extension("report.pdf")
+            is_supported_extension("program.exe")
         )
 
     def test_planned_extensions(self):
@@ -51,12 +58,8 @@ class TestEvidenceFormats(unittest.TestCase):
     def test_build_evidence_prompt(self):
         prompt = build_evidence_prompt()
 
-        self.assertIn(".txt", prompt)
-
-        for extension in [
-            ".pdf", ".docx", ".xlsx", ".db"
-        ]:
-            self.assertNotIn(extension, prompt)
+        for extension in PLANNED_EXTENSIONS:
+            self.assertIn(extension, prompt)
 
     def test_format_copy(self):
         result = get_evidence_format("report.txt")
@@ -66,6 +69,24 @@ class TestEvidenceFormats(unittest.TestCase):
             get_evidence_format("report.txt")["name"],
             "텍스트 문서"
         )
+
+    def test_txt_only_mode(self):
+        with patch(
+            "ai.evidence_formats.SUPPORTED_EXTENSIONS",
+            frozenset({".txt"})
+        ):
+            self.assertTrue(
+                is_supported_extension("report.txt")
+            )
+
+            self.assertFalse(
+                is_supported_extension("report.pdf")
+            )
+
+            prompt = build_evidence_prompt()
+
+            self.assertIn(".txt", prompt)
+            self.assertNotIn(".pdf", prompt)
 
 
 if __name__ == "__main__":
