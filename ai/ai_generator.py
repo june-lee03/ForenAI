@@ -1,4 +1,4 @@
-
+from ai.scenario_templates import build_template_prompt
 import os
 import json
 import re
@@ -304,12 +304,27 @@ def request_ai(client, model, messages):
 
 
 # AI 사건 설계
-def generate_scenario(objective, difficulty="easy"):
+def generate_scenario(
+    objective,
+    difficulty="easy",
+    scenario_type=None
+):
 
     objective = validate_input(
         objective,
         difficulty
     )
+
+    template_prompt = ""
+
+    if scenario_type is not None:
+        try:
+            template_prompt = build_template_prompt(
+                scenario_type
+            )
+
+        except ValueError as error:
+            raise AIInputError(str(error)) from error
 
     api_key, base_url, model = get_api_config()
 
@@ -327,6 +342,9 @@ def generate_scenario(objective, difficulty="easy"):
 
     system_prompt += "\n\n" + difficulty_prompt
     system_prompt += "\n\n" + build_difficulty_prompt(difficulty)
+
+    if template_prompt:
+        system_prompt += "\n\n" + template_prompt
 
     user_prompt = (
         f"실습 목표: {objective}\n"
