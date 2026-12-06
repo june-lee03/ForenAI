@@ -223,7 +223,13 @@ def is_valid_question_text(text, action_type, answer_type):
             "원본",
             "담긴",
             "수록된",
-            "기재된"
+            "기재된",
+            "확인된",
+            "식별된",
+            "나타난",
+            "언급된",
+            "적힌",
+            "포함하는"
         ],
 
         "copy": [

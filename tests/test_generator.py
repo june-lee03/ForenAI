@@ -1,4 +1,3 @@
-
 import json
 import unittest
 
@@ -15,6 +14,7 @@ from openai import (
 )
 
 from ai.ai_generator import (
+    MAX_RETRIES,
     validate_input,
     extract_json,
     request_ai,
@@ -303,7 +303,7 @@ class TestAIGenerator(unittest.TestCase):
 
         self.assertEqual(
             mock_request.call_count,
-            3
+            MAX_RETRIES
         )
 
 

@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 load_dotenv(ROOT / ".env")
 
-MAX_RETRIES = 3
+MAX_RETRIES = 5
 MAX_OBJECTIVE_LENGTH = 1000
 
 ALLOWED_DIFFICULTIES = {
