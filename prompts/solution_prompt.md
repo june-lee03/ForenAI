@@ -216,3 +216,6 @@ solution_steps는 기존 기준인 3~6단계로 구성한다.
 
 사용 도구, 증거 확인 방법, 답안 작성 방법은
 기존 solution_steps와 explanation에 포함한다.
+
+반드시 지정된 JSON 객체만 반환한다.
+JSON 이외의 설명이나 마크다운을 출력하지 않는다.
