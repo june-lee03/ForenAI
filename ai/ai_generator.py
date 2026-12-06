@@ -1,3 +1,6 @@
+from ai.evidence_visibility_validator import (
+    validate_evidence_visibility
+)
 from ai.evidence_formats import build_evidence_prompt
 from ai.scenario_templates import build_template_prompt
 from ai.scenario_evidence_validator import (
@@ -425,6 +428,9 @@ def generate_scenario(
                     scenario,
                     difficulty
                 )
+
+                # 최종 증거 확인 가능성 검사
+                scenario = validate_evidence_visibility(scenario)
 
                 return scenario
 
