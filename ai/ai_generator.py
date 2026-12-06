@@ -1,4 +1,12 @@
+from ai.evidence_visibility_validator import (
+    validate_evidence_visibility
+)
+from ai.evidence_formats import build_evidence_prompt
 from ai.scenario_templates import build_template_prompt
+from ai.scenario_evidence_validator import (
+    build_required_evidence_prompt,
+    validate_scenario_evidence
+)
 import os
 import json
 import re
@@ -39,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 load_dotenv(ROOT / ".env")
 
-MAX_RETRIES = 3
+MAX_RETRIES = 5
 MAX_OBJECTIVE_LENGTH = 1000
 
 ALLOWED_DIFFICULTIES = {
@@ -346,6 +354,13 @@ def generate_scenario(
     if template_prompt:
         system_prompt += "\n\n" + template_prompt
 
+    system_prompt += "\n\n" + build_evidence_prompt()
+
+    system_prompt += (
+        "\n\n"
+        + build_required_evidence_prompt(scenario_type)
+    )
+    
     user_prompt = (
         f"실습 목표: {objective}\n"
         f"난이도: {difficulty}\n\n"
@@ -391,6 +406,11 @@ def generate_scenario(
                 # 상세 유효성 검사
                 scenario = validate_scenario(scenario)
 
+                # 사건 유형별 필수 증거 검사
+                scenario = validate_scenario_evidence(
+                    scenario,
+                    scenario_type
+                )
                 # 요청 난이도와 일치하는지 확인
                 if scenario["difficulty"] != difficulty:
 
@@ -408,6 +428,9 @@ def generate_scenario(
                     scenario,
                     difficulty
                 )
+
+                # 최종 증거 확인 가능성 검사
+                scenario = validate_evidence_visibility(scenario)
 
                 return scenario
 

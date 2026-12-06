@@ -1,5 +1,12 @@
-from ai.question_validator import validate_question_references
 import re
+
+from ai.question_validator import validate_question_references
+from ai.evidence_formats import (
+    get_extension,
+    is_supported_extension,
+    get_supported_extensions,
+    validate_content
+)
 
 
 # 지원하는 파일 작업
@@ -93,10 +100,15 @@ def validate_path(path):
                 f"Windows 예약 이름 사용 금지: {part}"
             )
 
-    # 이번 프로젝트의 실습 파일 형식
-    if not path.lower().endswith(".txt"):
+    # 지원하는 증거 파일 확장자 검사
+    if not is_supported_extension(path):
+
+        supported = ", ".join(
+            get_supported_extensions()
+        )
+
         raise ValueError(
-            f"현재는 .txt 파일만 지원합니다: {path}"
+            f"현재는 {supported} 파일만 지원합니다: {path}"
         )
 
     return path.casefold()
@@ -231,6 +243,18 @@ def validate_actions(actions):
                     f"작업 {action_id}: content는 문자열이어야 합니다."
                 )
 
+            # 증거 파일 형식별 내용 유효성 검사
+            try:
+                validate_content(
+                    path,
+                    item["content"]
+                )
+
+            except ValueError as error:
+                raise ValueError(
+                    f"작업 {action_id}: {error}"
+                ) from error
+
             check_destination(
                 path,
                 existing_files,
@@ -257,6 +281,12 @@ def validate_actions(actions):
             destination = validate_path(
                 item["destination"]
             )
+
+            # 파일 작업 중 확장자 변경 금지
+            if get_extension(path) != get_extension(destination):
+                raise ValueError(
+                    "파일 작업 중 확장자 변경은 허용되지 않습니다."
+                )
 
             if path == destination:
                 raise ValueError(

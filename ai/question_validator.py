@@ -1,5 +1,7 @@
+import re
 
 from collections import Counter
+from ai.evidence_formats import PLANNED_EXTENSIONS
 
 
 # 작업별 지원 가능한 정답 유형
@@ -122,12 +124,17 @@ def generate_question_text(action_type, answer_type):
 
     return templates[answer_type]
 
+
 # AI 질문의 기본 적합성 검사
 def is_valid_question_text(text, action_type, answer_type):
 
-    import re
-
     if not isinstance(text, str) or not text.strip():
+        return False
+
+    if action_type not in SUPPORTED_ANSWER_TYPES:
+        return False
+
+    if answer_type not in SUPPORTED_ANSWER_TYPES[action_type]:
         return False
 
     text = text.strip()
@@ -152,7 +159,10 @@ def is_valid_question_text(text, action_type, answer_type):
         return False
 
     # 실제 파일명 및 경로 노출 방지
-    if ".txt" in lower_text:
+    if any(
+        ext in lower_text
+        for ext in PLANNED_EXTENSIONS
+    ):
         return False
 
     # 구체적인 시각 노출 방지
@@ -168,9 +178,26 @@ def is_valid_question_text(text, action_type, answer_type):
 
     # 정답 유형별 질문 표현 검사
     answer_keywords = {
-        "filename": ["파일명", "이름", "문서명"],
-        "filepath": ["경로", "위치", "저장 위치"],
-        "timestamp": ["시각", "시간", "언제"]
+        "filename": [
+            "파일명",
+            "이름",
+            "문서명",
+            "파일 명칭",
+            "파일의 명칭"
+        ],
+
+        "filepath": [
+            "경로",
+            "위치",
+            "저장 위치",
+            "저장 경로"
+        ],
+
+        "timestamp": [
+            "시각",
+            "시간",
+            "언제"
+        ]
     }
 
     if not any(
@@ -182,26 +209,80 @@ def is_valid_question_text(text, action_type, answer_type):
     # 작업 종류별 관련 표현 검사
     action_keywords = {
         "create": [
-            "생성", "작성", "만들어진",
-            "기록된", "포함된"
+            "생성",
+            "작성",
+            "만들어진",
+            "기록된",
+            "포함된",
+            "저장된",
+            "저장 위치",
+            "저장 경로",
+            "저장된 위치",
+            "저장되어",
+            "보관된",
+            "원본",
+            "담긴",
+            "수록된",
+            "기재된",
+            "확인된",
+            "식별된",
+            "나타난",
+            "언급된",
+            "적힌",
+            "포함하는"
         ],
+
         "copy": [
-            "복사", "복제", "동일한 내용",
-            "사본", "파생", "같은 내용"
+            "복사",
+            "복제",
+            "동일한 내용",
+            "사본",
+            "파생",
+            "같은 내용",
+            "복사본",
+            "동일한 문서"
         ],
+
         "move": [
-            "이동", "옮겨", "저장된",
-            "저장 경로", "저장 위치",
-            "보관된", "최종 경로", "최종 위치"
+            "이동",
+            "옮겨",
+            "저장된",
+            "저장 경로",
+            "저장 위치",
+            "보관된",
+            "최종 경로",
+            "최종 위치"
         ],
+
         "rename": [
-            "변경", "바뀐", "최종",
-            "새로운 이름", "새 이름"
+            "변경",
+            "바뀐",
+            "최종",
+            "새로운 이름",
+            "새 이름"
         ],
+
         "recycle": [
-            "휴지통", "삭제"
+            "휴지통",
+            "삭제"
         ]
     }
+
+    # 생성 시각 질문은 실제 생성 관련 표현을 요구
+    if action_type == "create" and answer_type == "timestamp":
+
+        creation_time_keywords = [
+            "생성",
+            "만들어진",
+            "만들었",
+            "만들기"
+        ]
+
+        if not any(
+            keyword in text
+            for keyword in creation_time_keywords
+        ):
+            return False
 
     if not any(
         keyword in text
@@ -212,6 +293,7 @@ def is_valid_question_text(text, action_type, answer_type):
     return True
 
 
+# 실습 문제 정규화
 def normalize_questions(scenario):
 
     validate_question_references(scenario)
@@ -256,7 +338,10 @@ def normalize_questions(scenario):
                 raise ValueError(
                     f"문제 {question['id']}: "
                     "사건 단서가 포함된 구체적인 "
-                    "질문을 다시 생성하세요."
+                    "질문을 다시 생성하세요. "
+                    f"생성된 질문: {original_text} / "
+                    f"작업 유형: {action_type} / "
+                    f"정답 유형: {answer_type}"
                 )
 
             text = original_text.strip()

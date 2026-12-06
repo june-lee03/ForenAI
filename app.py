@@ -95,7 +95,13 @@ def load_case(case_id: str) -> dict:
     }
 
 
-def run_pipeline(objective: str, difficulty: str, progress, mock_mode: bool = False) -> dict:
+def run_pipeline(
+    objective: str,
+    difficulty: str,
+    progress,
+    mock_mode: bool = False,
+    scenario_type: str | None = None,
+) -> dict:
     if not mock_mode and MOCK_NOTES:
         raise RuntimeError("실제 모듈을 불러올 수 없습니다. 개발용 테스트 모드를 선택하세요.")
     if mock_mode and any(note.startswith("A(") for note in MOCK_NOTES):
@@ -105,7 +111,8 @@ def run_pipeline(objective: str, difficulty: str, progress, mock_mode: bool = Fa
 
     scenario = generate_scenario(
         objective,
-        difficulty
+        difficulty,
+        scenario_type=scenario_type
     )
 
     progress("2/6 계획 검증 중")
@@ -237,6 +244,19 @@ menu = st.sidebar.radio("메뉴", ["1. 사건 생성", "2. 생성 결과", "3. �
 
 def page_create():
     st.subheader("사건 생성")
+    scenario_types = {
+        None: "자유 주제 (기존 방식)",
+        "information_leak": "내부정보 유출",
+        "file_deletion": "업무자료 삭제",
+        "web_transfer": "외부 사이트 반출",
+        "messenger_leak": "메신저 자료 공유",
+    }
+    scenario_type = st.selectbox(
+        "사건 유형",
+        options=list(scenario_types),
+        format_func=lambda value: scenario_types[value],
+        index=1,
+    )
     objective = st.text_area("실습 목표", placeholder="예: 삭제된 파일명과 이동 시각 확인")
     difficulty = st.selectbox("난이도", ["easy", "medium", "hard"])
     if st.button("사건 생성", type="primary"):
@@ -245,7 +265,13 @@ def page_create():
             return
         status = st.empty()
         try:
-            case = run_pipeline(objective.strip(), difficulty, status.info, mock_mode=mock_mode)
+            case = run_pipeline(
+                objective.strip(),
+                difficulty,
+                status.info,
+                mock_mode=mock_mode,
+                scenario_type=scenario_type,
+            )
             st.session_state["last_case_id"] = case["result"]["case_id"]
             status.success("생성 완료. '2. 생성 결과' 메뉴에서 확인하세요.")
             if case.get("solution_error"):
