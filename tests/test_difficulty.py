@@ -201,7 +201,7 @@ class TestDifficulty(unittest.TestCase):
         rules = get_difficulty_rules("medium")
 
         self.assertEqual(rules["file_count"], 5)
-        self.assertEqual(rules["min_actions"], 7)
+        self.assertEqual(rules["min_actions"], 8)
         self.assertEqual(rules["max_actions"], 10)
         self.assertEqual(rules["question_count"], 3)
 
@@ -211,7 +211,7 @@ class TestDifficulty(unittest.TestCase):
         rules = get_difficulty_rules("hard")
 
         self.assertEqual(rules["file_count"], 7)
-        self.assertEqual(rules["min_actions"], 11)
+        self.assertEqual(rules["min_actions"], 13)
         self.assertEqual(rules["max_actions"], 15)
         self.assertEqual(rules["question_count"], 4)
 
@@ -354,7 +354,13 @@ class TestDifficulty(unittest.TestCase):
 
         scenario = self.make_scenario("medium")
 
-        scenario["actions"].pop()
+        # 전체 작업 수는 유지하고 방해 작업만 핵심 작업으로 교체
+        scenario["actions"][-1] = {
+            "id": 8,
+            "action": "copy",
+            "path": "backup/file_1.txt",
+            "destination": "archive/core_copy.txt"
+        }
 
         with self.assertRaisesRegex(
             ValueError, "무관한 작업"
@@ -387,7 +393,13 @@ class TestDifficulty(unittest.TestCase):
 
         scenario = self.make_scenario("medium")
 
-        scenario["actions"].pop(5)
+        # 전체 작업 수는 유지하고 핵심 복사 작업만 일반 작업으로 교체
+        scenario["actions"][5] = {
+            "id": 6,
+            "action": "copy",
+            "path": "file_3.txt",
+            "destination": "archive/file_3.txt"
+        }
 
         for question in scenario["questions"]:
 
