@@ -1,5 +1,9 @@
 from ai.evidence_formats import build_evidence_prompt
 from ai.scenario_templates import build_template_prompt
+from ai.scenario_evidence_validator import (
+    build_required_evidence_prompt,
+    validate_scenario_evidence
+)
 import os
 import json
 import re
@@ -349,6 +353,11 @@ def generate_scenario(
 
     system_prompt += "\n\n" + build_evidence_prompt()
 
+    system_prompt += (
+        "\n\n"
+        + build_required_evidence_prompt(scenario_type)
+    )
+    
     user_prompt = (
         f"실습 목표: {objective}\n"
         f"난이도: {difficulty}\n\n"
@@ -394,6 +403,11 @@ def generate_scenario(
                 # 상세 유효성 검사
                 scenario = validate_scenario(scenario)
 
+                # 사건 유형별 필수 증거 검사
+                scenario = validate_scenario_evidence(
+                    scenario,
+                    scenario_type
+                )
                 # 요청 난이도와 일치하는지 확인
                 if scenario["difficulty"] != difficulty:
 
