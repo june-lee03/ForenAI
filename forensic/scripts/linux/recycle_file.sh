@@ -28,6 +28,7 @@ done
 
 DEL_UTC="$(date -u +%Y-%m-%dT%H:%M:%S)"
 INFO_FILE="$INFO_DIR/$TRASH_NAME.trashinfo"
-printf '[Trash Info]\nPath=lab/%s\nDeletionDate=%s\n' "$REL" "$DEL_UTC" > "$INFO_FILE"
+ENCODED_REL="$(printf '%s' "$REL" | sed 's/%/%25/g; s/ /%20/g')"
+printf '[Trash Info]\nPath=lab/%s\nDeletionDate=%s\n' "$ENCODED_REL" "$DEL_UTC" > "$INFO_FILE"
 mv "$REAL_SRC" "$FILES_DIR/$TRASH_NAME"
 printf '.Trash-%s/info/%s.trashinfo\n' "$UID_NUM" "$TRASH_NAME"

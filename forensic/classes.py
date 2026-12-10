@@ -18,6 +18,15 @@ from urllib.parse import unquote
 from dotenv import load_dotenv
 
 from forensic.file_builders import build_evidence_file
+from forensic.vm_typing import (
+    CommandSpec,
+    DiskSlot,
+    JSONDict,
+    JSONValue,
+    StrEnumInput,
+    StrPath,
+    plain_dict_factory,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -72,15 +81,7 @@ class BaseSetupMode(StrEnum):
 # Type Aliases (Python 3.12 PEP 695)
 # ============================================================
 
-type StrPath = str | Path
-type StrEnumInput[E: StrEnum] = E | str
-
-type JSONValue = None | bool | int | float | str | list[JSONValue] | dict[str, JSONValue]
-type JSONDict = dict[str, JSONValue]
-
 type ArtifactMeta = tuple[str | None, EvidenceType, str]
-type DiskSlot = tuple[str, int, int]
-type CommandSpec = tuple[str, list[str]]
 
 
 # ============================================================
@@ -92,7 +93,21 @@ def coerce_enum[E: StrEnum](
     enum_cls: type[E],
     label: str,
 ) -> E:
-    """StrEnum 인스턴스는 그대로 반환하고, 순수 str은 변환 및 검증한다."""
+    """
+    `StrEnum` 인스턴스는 그대로 반환하고 순수 `str`은 대상 열거형으로 변환·검증합니다.
+
+    Args:
+        value: 변환할 `StrEnum` 또는 문자열 값.
+        enum_cls: 목표 `StrEnum` 클래스.
+        label: 오류 메시지에 표시할 필드 이름.
+
+    Returns:
+        검증된 `enum_cls` 멤버.
+
+    Raises:
+        ValueError: 허용되지 않은 문자열 값인 경우.
+        TypeError: `enum_cls` 또는 `str`이 아닌 타입인 경우.
+    """
     if isinstance(value, enum_cls):
         return value
     if type(value) is str:
@@ -140,7 +155,20 @@ def require_path(value: StrPath, label: str) -> Path:
 
 
 def require_ova_path(value: StrPath, label: str = "ova_path") -> Path:
-    """외부 VM 입출력은 .ova 단일 포맷만 허용한다."""
+    """
+    외부 VM 입출력 경로가 `.ova` 단일 포맷인지 검증해 `Path`로 반환합니다.
+
+    Args:
+        value: 검증할 `.ova` 파일 경로.
+        label: 오류 메시지에 표시할 인자 이름.
+
+    Returns:
+        확장자가 `.ova`로 확인된 `Path` 객체.
+
+    Raises:
+        TypeError: `value`가 `str` 또는 `Path`가 아닌 경우.
+        ValueError: 경로가 비어 있거나 확장자가 `.ova`가 아닌 경우.
+    """
     path = require_path(value, label)
     if path.suffix.lower() != ".ova":
         raise ValueError(
@@ -154,11 +182,15 @@ def require_ova_path(value: StrPath, label: str = "ova_path") -> Path:
 # ============================================================
 
 class ForensicError(Exception):
-    """forensic 모듈 공통 기반 예외."""
+    """
+    forensic 모듈 공통 기반 예외입니다.
+    """
 
 
 class VBoxCommandError(ForensicError):
-    """VBoxManage CLI 실행 실패 예외."""
+    """
+    VBoxManage CLI 실행 실패 시 발생하는 예외입니다.
+    """
 
     def __init__(self, message: str, returncode: int, stderr: str = "") -> None:
         super().__init__(message)
@@ -167,28 +199,36 @@ class VBoxCommandError(ForensicError):
 
 
 class VMNotFoundError(ForensicError):
-    """지정한 VirtualBox VM을 찾을 수 없을 때 발생하는 예외."""
+    """
+    지정한 VirtualBox VM을 찾을 수 없을 때 발생하는 예외입니다.
+    """
 
 
 class GuestExecutionError(ForensicError):
-    """게스트 VM 내부 명령 실행 또는 파일 전송 실패 예외."""
+    """
+    게스트 VM 내부 명령 실행 또는 파일 전송 실패 시 발생하는 예외입니다.
+    """
 
 
 class ArtifactError(ForensicError):
-    """실제 포렌식 증거(아티팩트) 확인 또는 파싱 실패 예외."""
+    """
+    실제 포렌식 증거(아티팩트) 확인 또는 파싱 실패 시 발생하는 예외입니다.
+    """
 
 
 # ============================================================
 # Data Models
 # ============================================================
 
-def _plain_dict_factory(items: list[tuple[str, Any]]) -> dict[str, Any]:
-    return {k: (str(v) if isinstance(v, StrEnum) else v) for k, v in items}
-
 
 @dataclass(slots=True)
 class VMConfig:
-    """프로젝트 .env 기반 VM 및 출력 경로 설정."""
+    """
+    프로젝트 `.env` 기반 VirtualBox VM 및 출력·설정 경로 모델입니다.
+
+    Note:
+        `VMConfig.from_env()`로 `.env`를 로드하거나, 직접 생성자로 테스트·UI 커스텀 설정을 주입합니다.
+    """
 
     vm_name: str = "ForenAI-Windows"
     username: str = "forensic"
@@ -218,12 +258,19 @@ class VMConfig:
         self.lab_disk_mb = require_positive_int(self.lab_disk_mb, "lab_disk_mb")
         if type(self.headless) is not bool:
             raise TypeError(f"headless는 bool이어야 합니다. (입력: {type(self.headless).__name__})")
-        if not self.vboxmanage_path:
+        if type(self.vboxmanage_path) is not str:
+            raise TypeError(f"vboxmanage_path는 str이어야 합니다. (입력: {type(self.vboxmanage_path).__name__})")
+        if not self.vboxmanage_path.strip():
             self.vboxmanage_path = self.resolve_vboxmanage()
 
     @property
     def config_dir(self) -> Path:
-        """CONFIG_PATH 미지정 시 ./.config/, 상대경로는 프로젝트 루트 기준, 절대/~ 경로는 그대로 사용."""
+        """
+        설정 디렉토리의 절대 경로를 반환합니다.
+
+        Returns:
+            `CONFIG_PATH` 미지정 시 `./.config/`, 상대 경로는 프로젝트 루트 기준, 절대·`~` 경로는 그대로 해석한 `Path`.
+        """
         if not self.config_path:
             return (PROJECT_ROOT / DEFAULT_CONFIG_DIR_NAME).resolve()
         candidate = Path(self.config_path).expanduser()
@@ -236,59 +283,88 @@ class VMConfig:
         return self.config_dir / VM_PROFILES_FILENAME
 
     @staticmethod
-    def resolve_vboxmanage(explicit_path: StrPath | None = None) -> str:
+    def _env_str(key: str, *, strip_quotes: bool = False) -> str | None:
+        if (raw := os.getenv(key)) is None:
+            return None
+        cleaned = raw.strip()
+        if strip_quotes:
+            cleaned = cleaned.strip('"')
+        return cleaned or None
+
+    @classmethod
+    def resolve_vboxmanage(cls, explicit_path: StrPath | None = None) -> str:
+        """
+        호스트에 설치된 `VBoxManage.exe` 실행 파일 경로를 우선순위에 따라 탐색합니다.
+
+        Args:
+            explicit_path: 직접 지정할 `VBoxManage` 경로(선택).
+
+        Returns:
+            실제 존재하는 실행 파일 경로 문자열. 찾지 못하면 기본 명령어 `"VBoxManage"`.
+
+        Note:
+            탐색 순서: `explicit_path` -> `VBOXMANAGE_PATH` -> `VBOX_MSI_INSTALL_PATH` ->
+            기본 설치 경로(`C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe`) -> `PATH`.
+        """
         candidates: list[str] = []
         if explicit_path is not None:
             resolved = require_path(explicit_path, "vboxmanage_path")
-            candidates.append(str(resolved).strip().strip('"'))
+            if (cleaned := str(resolved).strip().strip('"')):
+                candidates.append(cleaned)
 
-        env_path = os.getenv("VBOXMANAGE_PATH", "").strip().strip('"')
-        if env_path:
+        if (env_path := cls._env_str("VBOXMANAGE_PATH", strip_quotes=True)):
             candidates.append(env_path)
 
-        msi_dir = os.getenv("VBOX_MSI_INSTALL_PATH", "").strip().strip('"')
-        if msi_dir:
+        if (msi_dir := cls._env_str("VBOX_MSI_INSTALL_PATH", strip_quotes=True)):
             candidates.append(str(Path(msi_dir) / "VBoxManage.exe"))
 
         candidates.append(r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe")
 
         for candidate in candidates:
-            if candidate and Path(candidate).exists():
+            if Path(candidate).exists():
                 return candidate
 
-        which_path = shutil.which("VBoxManage") or shutil.which("VBoxManage.exe")
-        if which_path:
+        if (which_path := shutil.which("VBoxManage") or shutil.which("VBoxManage.exe")):
             return which_path
 
         return "VBoxManage"
 
     @classmethod
     def from_env(cls, env_path: StrPath | None = None) -> Self:
+        """
+        `.env` 파일과 현재 프로세스 환경변수에서 `VMConfig` 인스턴스를 구성합니다.
+
+        Args:
+            env_path: 로드할 `.env` 파일 경로(선택). 생략 시 프로젝트 루트의 `.env`를 읽음.
+
+        Returns:
+            환경변수가 반영된 `VMConfig` 인스턴스.
+
+        Raises:
+            ValueError: `VM_OS`에 `windows`/`linux`/`auto` 외의 값이 지정된 경우.
+        """
         target_env = require_path(env_path, "env_path") if env_path is not None else (PROJECT_ROOT / ".env")
         load_dotenv(target_env)
 
-        raw_os = os.getenv("VM_OS", "").strip().lower()
+        raw_os = (cls._env_str("VM_OS") or "").lower()
         os_family: OSFamily | None = (
             None if raw_os in ("", "auto") else coerce_enum(raw_os, OSFamily, "VM_OS")
         )
 
-        raw_size = os.getenv("VM_LAB_DISK_SIZE_MB", "64").strip()
-        lab_disk_mb = int(raw_size) if raw_size.isdigit() and int(raw_size) > 0 else 64
+        raw_size = cls._env_str("VM_LAB_DISK_SIZE_MB")
+        lab_disk_mb = int(raw_size) if raw_size and raw_size.isdigit() and int(raw_size) > 0 else 64
 
-        raw_headless = os.getenv("VM_HEADLESS", "true").strip().lower()
+        raw_headless = (cls._env_str("VM_HEADLESS") or "true").lower()
         headless = raw_headless not in ("0", "false", "no", "off")
 
-        raw_cfg_path = os.getenv("CONFIG_PATH", "").strip().strip('"')
-        config_path = raw_cfg_path or None
-
         return cls(
-            vm_name=os.getenv("VM_NAME", "ForenAI-Windows").strip() or "ForenAI-Windows",
-            username=os.getenv("VM_USERNAME", "forensic").strip() or "forensic",
+            vm_name=cls._env_str("VM_NAME") or "ForenAI-Windows",
+            username=cls._env_str("VM_USERNAME") or "forensic",
             password=os.getenv("VM_PASSWORD", ""),
-            snapshot=os.getenv("VM_SNAPSHOT", "clean-base").strip() or "clean-base",
+            snapshot=cls._env_str("VM_SNAPSHOT") or "clean-base",
             vboxmanage_path=cls.resolve_vboxmanage(),
-            output_dir=os.getenv("OUTPUT_DIR", "outputs").strip() or "outputs",
-            config_path=config_path,
+            output_dir=cls._env_str("OUTPUT_DIR") or "outputs",
+            config_path=cls._env_str("CONFIG_PATH", strip_quotes=True),
             os_family=os_family,
             lab_disk_mb=lab_disk_mb,
             headless=headless,
@@ -297,7 +373,12 @@ class VMConfig:
 
 @dataclass(slots=True)
 class VMProfile:
-    """저장되는 개별 베이스 VM 프로파일 모델 (기본 직렬화 시 비밀번호 제외)."""
+    """
+    저장되는 개별 베이스 VM 프로파일 모델입니다.
+
+    Note:
+        기본 직렬화(`to_dict()`)에서는 비밀번호를 제외합니다.
+    """
 
     vm_name: str
     username: str = "forensic"
@@ -320,7 +401,7 @@ class VMProfile:
             self.mode = coerce_enum(self.mode, BaseSetupMode, "mode")
 
     def to_dict(self, *, include_password: bool = False) -> JSONDict:
-        data = asdict(self, dict_factory=_plain_dict_factory)
+        data = asdict(self, dict_factory=plain_dict_factory)
         if not include_password:
             data.pop("password", None)
         return data
@@ -342,7 +423,12 @@ class VMProfile:
 
 
 class VMProfileStore:
-    """베이스 VM 프로파일 목록을 JSON 배열 파일로 원자적 저장·조회한다."""
+    """
+    베이스 VM 프로파일 목록을 JSON 배열 파일(`.config/vm_profiles.json`)로 원자적 저장·조회합니다.
+
+    Note:
+        저장 시 임시 파일 작성 후 `os.replace()`로 교체하여 쓰기 도중 파일 손상을 방지합니다.
+    """
 
     __slots__ = ("__path",)
 
@@ -359,12 +445,27 @@ class VMProfileStore:
         return self.__path
 
     def load_all(self) -> list[VMProfile]:
+        """
+        저장된 모든 베이스 VM 프로파일을 로드합니다.
+
+        Returns:
+            `VMProfile`의 `list`. 프로파일 파일이 아직 없으면 빈 `list`(`[]`).
+
+        Raises:
+            ForensicError: JSON 파싱 실패, 최상위 배열 아님 또는 필수 필드가 누락된 경우.
+        """
         if not self.__path.is_file():
             return []
-        raw = json.loads(self.__path.read_text(encoding="utf-8"))
+        try:
+            raw = json.loads(self.__path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ForensicError(f"프로파일 파일을 읽을 수 없습니다: {self.__path} ({exc})") from exc
         if not isinstance(raw, list):
             raise ForensicError(f"프로파일 파일 형식이 올바르지 않습니다(배열 필요): {self.__path}")
-        return [VMProfile.from_dict(item) for item in raw]
+        try:
+            return [VMProfile.from_dict(item) for item in raw]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ForensicError(f"프로파일 항목 형식이 올바르지 않습니다: {self.__path} ({exc})") from exc
 
     def get(self, vm_name: str) -> VMProfile | None:
         target = require_non_empty_str(vm_name, "vm_name")
@@ -413,7 +514,9 @@ class VMProfileStore:
 
 @dataclass(slots=True)
 class LabFile:
-    """실습 폴더 내부의 개별 파일 상태를 추적하는 도메인 엔티티."""
+    """
+    실습 폴더 내부의 개별 파일 상태를 추적하는 도메인 엔티티입니다.
+    """
 
     path: str
     is_recycled: bool = False
@@ -445,7 +548,9 @@ class LabFile:
 
 @dataclass(slots=True)
 class ActionResult:
-    """명세서 5쪽 results[] 단일 작업 실행 결과 모델."""
+    """
+    명세서 5쪽 `results[]` 단일 작업 실행 결과 모델입니다.
+    """
 
     action_id: int
     action: StrEnumInput[ActionType]
@@ -467,12 +572,14 @@ class ActionResult:
             self.evidence_type = coerce_enum(self.evidence_type, EvidenceType, "evidence_type")
 
     def to_dict(self) -> JSONDict:
-        return asdict(self, dict_factory=_plain_dict_factory)
+        return asdict(self, dict_factory=plain_dict_factory)
 
 
 @dataclass(slots=True)
 class EvidenceResult:
-    """명세서 6쪽 collect_evidence() 반환 모델."""
+    """
+    명세서 6쪽 `collect_evidence()` 반환 모델입니다.
+    """
 
     evidence_path: str
     sha256: str
@@ -482,12 +589,14 @@ class EvidenceResult:
         self.sha256 = require_non_empty_str(self.sha256, "sha256")
 
     def to_dict(self) -> JSONDict:
-        return asdict(self, dict_factory=_plain_dict_factory)
+        return asdict(self, dict_factory=plain_dict_factory)
 
 
 @dataclass(slots=True)
 class ExecutionResult:
-    """명세서 5쪽 execute_scenario() 최종 반환 모델."""
+    """
+    명세서 5쪽 `execute_scenario()` 최종 반환 모델입니다.
+    """
 
     case_id: str
     status: StrEnumInput[Status]
@@ -508,7 +617,7 @@ class ExecutionResult:
                 )
 
     def to_dict(self) -> JSONDict:
-        return asdict(self, dict_factory=_plain_dict_factory)
+        return asdict(self, dict_factory=plain_dict_factory)
 
 
 # ============================================================
@@ -547,7 +656,12 @@ def _parse_machinereadable(output: str) -> dict[str, str]:
 
 
 class VBox:
-    """VBoxManage.exe를 안전하게 호출하는 VirtualBox 호스트 제어 클래스."""
+    """
+    `VBoxManage.exe`를 `subprocess.run(..., shell=False)`로 안전하게 호출하는 VirtualBox 호스트 제어 클래스입니다.
+
+    Note:
+        모든 오류 메시지와 타임아웃 예외에서는 `--password` 값을 마스킹(`***`)합니다.
+    """
 
     __slots__ = ("__vboxmanage", "__default_timeout", "__ostype_families")
 
@@ -574,6 +688,20 @@ class VBox:
         timeout: int | None = None,
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
+        """
+        `VBoxManage` 명령을 실행하고 결과를 반환합니다.
+
+        Args:
+            *args: `VBoxManage` 뒤에 전달할 인자 목록.
+            timeout: 명령 제한 시간(초, 선택). 생략 시 인스턴스의 `default_timeout`을 사용함.
+            check: True면 종료 코드가 0이 아닐 때 `VBoxCommandError`를 발생시킴.
+
+        Returns:
+            UTF-8 텍스트 출력이 담긴 `subprocess.CompletedProcess[str]`.
+
+        Raises:
+            VBoxCommandError: 실행 파일 미존재, 타임아웃, `OSError`, 또는 `check=True`에서 0이 아닌 종료 코드가 반환된 경우.
+        """
         effective_timeout = (
             require_positive_int(timeout, "timeout")
             if timeout is not None
@@ -601,6 +729,11 @@ class VBox:
                 f"VBoxManage 명령 시간 초과: {_mask_secrets(args)}",
                 returncode=-1,
             ) from exc
+        except OSError as exc:
+            raise VBoxCommandError(
+                f"VBoxManage 프로세스 실행 오류: {exc}",
+                returncode=-1,
+            ) from exc
 
         if check and proc.returncode != 0:
             stderr = proc.stderr.strip()
@@ -615,7 +748,12 @@ class VBox:
         return self.run("--version", timeout=15).stdout.strip()
 
     def get_ostype_families(self) -> dict[str, str]:
-        """VBoxManage list ostypes 공식 출력에서 ID/Description -> Family 매핑을 1회 캐싱한다."""
+        """
+        `VBoxManage list ostypes` 공식 출력에서 ID·Description -> Family 매핑을 1회 캐싱해 반환합니다.
+
+        Returns:
+            소문자 OS ID/설명을 키로 하고 소문자 Family 이름을 값으로 갖는 `dict`.
+        """
         if self.__ostype_families is not None:
             return dict(self.__ostype_families)
 
@@ -688,6 +826,8 @@ class VBox:
     ) -> Path:
         target_vm = require_non_empty_str(name_or_id, "name_or_id")
         out_path = require_ova_path(ova_path, "ova_path").resolve()
+        if out_path.is_dir():
+            raise ValueError(f"ova_path는 디렉토리가 아닌 파일 경로여야 합니다: {out_path}")
         if out_path.exists():
             if not overwrite:
                 raise FileExistsError(f"이미 존재하는 OVA 파일입니다: {out_path}")
@@ -723,6 +863,25 @@ class VBox:
         dst_raw_path: StrPath,
         timeout: int = 300,
     ) -> Path:
+        """
+        VirtualBox 가상 디스크(VDI/VMDK/VHD)를 RAW 포렌식 이미지로 변환합니다.
+
+        Args:
+            src_path: 원본 가상 디스크 파일 경로.
+            dst_raw_path: 출력할 `evidence.raw` 파일 경로(기존 파일이 있으면 덮어씀).
+            timeout: 변환 제한 시간(초).
+
+        Returns:
+            생성된 RAW 이미지의 절대 `Path`.
+
+        Raises:
+            FileNotFoundError: 원본 가상 디스크가 존재하지 않는 경우.
+            VBoxCommandError: `VBoxManage clonemedium` 실행에 실패한 경우.
+
+        Note:
+            변환 직후 `closemedium`으로 VirtualBox 미디어 레지스트리에서 RAW 파일을 등록 해제합니다.
+            원본 디스크가 부착된 VM은 반드시 `poweroff` 상태여야 합니다.
+        """
         src = require_path(src_path, "src_path").resolve()
         dst = require_path(dst_raw_path, "dst_raw_path").resolve()
         if not src.exists():
@@ -750,7 +909,9 @@ class VBox:
 
 
 class Machine:
-    """개별 VirtualBox VM을 제어하는 클래스."""
+    """
+    개별 VirtualBox VM을 제어하는 클래스입니다.
+    """
 
     __slots__ = ("__vbox", "__name", "__uuid")
 
@@ -790,7 +951,12 @@ class Machine:
         return self.info().get("ostype", "unknown")
 
     def detect_os_family(self) -> OSFamily | None:
-        """VBoxManage list ostypes 공식 Family 분류로 지원 OS 계열을 판별한다 (미지원은 None)."""
+        """
+        `VBoxManage list ostypes` 공식 Family 분류로 지원 OS 계열을 판별합니다.
+
+        Returns:
+            `OSFamily.WINDOWS` 또는 `OSFamily.LINUX`. 미지원 OS는 `None`.
+        """
         family = self.__vbox.get_ostype_families().get(self.os_type.casefold())
         if family == OSFamily.WINDOWS.value:
             return OSFamily.WINDOWS
@@ -818,7 +984,9 @@ class Machine:
         self.__vbox.run("setextradata", self.__uuid, key, value, timeout=15)
 
     def list_disks(self) -> list[dict[str, Any]]:
-        """부착된 HDD(가상 디스크) 목록을 컨트롤러·포트·장치 번호와 함께 반환."""
+        """
+        부착된 HDD(가상 디스크) 목록을 컨트롤러·포트·장치 번호와 함께 반환합니다.
+        """
         data = self.info()
         controllers = [v for k, v in data.items() if k.startswith("storagecontrollername")]
 
@@ -844,7 +1012,9 @@ class Machine:
         return disks
 
     def find_free_hdd_slot(self) -> DiskSlot:
-        """새 보조 디스크를 부착할 빈 (controller, port, device) 슬롯 탐색."""
+        """
+        새 보조 디스크를 부착할 빈 `(controller, port, device)` 슬롯을 탐색합니다.
+        """
         data = self.info()
         ctrl_indices = sorted(
             int(k.replace("storagecontrollername", ""))
@@ -863,14 +1033,15 @@ class Machine:
         raise ForensicError(f"VM '{self.__name}'에 새 디스크를 부착할 빈 슬롯이 없습니다.")
 
     def find_lab_disk(self) -> Path | None:
-        """64MB 실습용 보조 디스크 경로 탐색 (extradata 슬롯 우선 -> 2번째 HDD 폴백)."""
+        """
+        64MB 실습용 보조 디스크 경로를 탐색합니다(extradata 슬롯 우선 -> 2번째 HDD 폴백).
+        """
         disks = self.list_disks()
         if not disks:
             return None
 
-        saved_slot = self.get_extradata(LAB_DISK_SLOT_KEY)
-        if saved_slot:
-            parts = saved_slot.split(":")
+        if (saved_slot := self.get_extradata(LAB_DISK_SLOT_KEY)):
+            parts = saved_slot.rsplit(":", 2)
             if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
                 ctrl, port, dev = parts[0], int(parts[1]), int(parts[2])
                 for d in disks:
@@ -908,7 +1079,9 @@ class Machine:
             self.set_extradata(LAB_DISK_SLOT_KEY, f"{ctrl}:{port}:{device}")
 
     def eject_dvds(self) -> None:
-        """연결된 설치 ISO/DVD 드라이브를 모두 비움."""
+        """
+        연결된 설치 ISO/DVD 드라이브를 모두 비웁니다.
+        """
         data = self.info()
         for k, v in data.items():
             if not v.lower().endswith(".iso"):
@@ -929,7 +1102,9 @@ class Machine:
             )
 
     def disable_shared_folders(self) -> None:
-        """명세서 4쪽: 호스트 공유 폴더 접근 제한."""
+        """
+        명세서 4쪽 기준에 따라 호스트 공유 폴더 접근을 제거합니다.
+        """
         data = self.info()
         for k, v in data.items():
             if k.startswith("SharedFolderNameMachineMapping"):
@@ -993,12 +1168,28 @@ class Machine:
         linked: bool = False,
         timeout: int = 300,
     ) -> Self:
+        """
+        현재 VM을 전체 복제 또는 스냅샷 기반 Linked Clone으로 복제하고 lab 디스크 슬롯 메타를 승계합니다.
+
+        Args:
+            new_name: 새로 등록할 클론 VM 이름.
+            snapshot: 복제 기준 스냅샷 이름(`linked=True`일 때 필수).
+            linked: True면 디스크 차분만 생성하는 고속 Linked Clone을 수행함.
+            timeout: 복제 제한 시간(초).
+
+        Returns:
+            복제 완료된 `Machine` 인스턴스.
+
+        Raises:
+            ValueError: `linked=True`인데 `snapshot`이 없거나 문자열 인자가 비어 있는 경우.
+            VBoxCommandError: `VBoxManage clonevm` 실행에 실패한 경우.
+        """
         target_name = require_non_empty_str(new_name, "new_name")
         if linked and not snapshot:
             raise ValueError("linked=True 복제 시 snapshot 이름이 필수입니다.")
 
         args = ["clonevm", self.__uuid, "--name", target_name, "--register"]
-        if snapshot:
+        if snapshot is not None:
             args.extend(["--snapshot", require_non_empty_str(snapshot, "snapshot")])
         if linked:
             args.extend(["--options", "link"])
@@ -1012,7 +1203,9 @@ class Machine:
         return cloned  # type: ignore[return-value]
 
     def rename(self, new_name: str) -> None:
-        """VM 이름을 변경한다 (원본을 그대로 베이스 VM으로 승격하는 mv 모드용)."""
+        """
+        VM 이름을 변경합니다(원본을 그대로 베이스 VM으로 승격하는 `move` 모드용).
+        """
         target_name = require_non_empty_str(new_name, "new_name")
         if target_name == self.__name:
             return
@@ -1041,6 +1234,28 @@ class Machine:
         timeout_ms: int = 30_000,
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
+        """
+        VirtualBox 7.x `guestcontrol run`으로 게스트 OS 내부 명령을 실행합니다.
+
+        Args:
+            exe: 게스트 OS 내 실행 파일 절대 경로(예: `/bin/sh`, `powershell.exe`).
+            args: `--` 뒤에 전달할 명령 인자의 `list`(`argv[0]`인 `exe`는 중복 전달하지 않음).
+            username: 게스트 로그인 계정 이름.
+            password: 게스트 로그인 비밀번호.
+            putenv: 게스트 프로세스에 주입할 환경변수 `dict`(선택).
+            timeout_ms: 게스트 프로세스 제한 시간(밀리초).
+            check: True면 종료 코드가 0이 아닐 때 `GuestExecutionError`를 발생시킴.
+
+        Returns:
+            실행 결과가 담긴 `subprocess.CompletedProcess[str]`.
+
+        Raises:
+            GuestExecutionError: `check=True`에서 게스트 명령이 실패한 경우.
+            VBoxCommandError: 호스트 `VBoxManage` 호출 자체에 실패한 경우.
+
+        Note:
+            게스트 OS가 부팅되어 Guest Additions가 준비(`wait_guest_ready`)된 상태에서 호출해야 합니다.
+        """
         cmd: list[str] = [
             "guestcontrol", self.__uuid, "run",
             *self._guest_auth_args(username, password),
@@ -1149,7 +1364,9 @@ class Machine:
 # ============================================================
 
 class OSAdapter(ABC):
-    """OS별 게스트 파일 작업 및 실제 아티팩트 파싱 추상 어댑터."""
+    """
+    OS별 게스트 파일 작업 및 실제 아티팩트 파싱 추상 어댑터입니다.
+    """
 
     __slots__ = ("_machine", "_username", "_password")
 
@@ -1178,7 +1395,9 @@ class OSAdapter(ABC):
         os_family: StrEnumInput[OSFamily],
         filename: StrPath,
     ) -> str:
-        """forensic/scripts/<os>/<filename> 내용을 지연 로드해 클래스 필드에 캐싱."""
+        """
+        `forensic/scripts/<os>/<filename>` 내용을 지연 로드해 클래스 필드에 캐싱합니다.
+        """
         resolved_os = coerce_enum(os_family, OSFamily, "os_family")
         rel_name = require_path(filename, "filename")
         if rel_name.is_absolute() or ".." in rel_name.parts:
@@ -1273,7 +1492,9 @@ class OSAdapter(ABC):
 
 
 class LinuxAdapter(OSAdapter):
-    """Linux 계열(Alpine, Ubuntu, Debian 등) 어댑터 — /bin/sh + XDG Trash."""
+    """
+    Linux 계열(Alpine, Ubuntu, Debian 등) 어댑터입니다(`/bin/sh` + XDG Trash).
+    """
 
     __slots__ = ("_mount_root", "_lab_dir")
 
@@ -1353,20 +1574,28 @@ class LinuxAdapter(OSAdapter):
             check=False,
         )
 
+    @staticmethod
+    def _parse_epoch_utc(output: str) -> str:
+        lines = [ln.strip() for ln in output.splitlines() if ln.strip()]
+        if not lines:
+            raise ArtifactError("게스트 stat 출력이 비어 있습니다.")
+        try:
+            return datetime.fromtimestamp(int(lines[-1]), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError as exc:
+            raise ArtifactError(f"게스트 epoch 시각 파싱 실패: {lines[-1]!r}") from exc
+
     def _stat_utc(self, rel_path: str) -> str:
-        epoch_str = self._run_script("stat_file.sh", [self._lab_dir, rel_path])
-        return datetime.fromtimestamp(int(epoch_str), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return self._parse_epoch_utc(self._run_script("stat_file.sh", [self._lab_dir, rel_path]))
 
     def create_file(self, rel_path: str, content: str) -> ArtifactMeta:
         parent_rel = rel_path.rpartition("/")[0]
         filename = rel_path.rsplit("/", 1)[-1]
         guest_parent = f"{self._lab_dir}/{parent_rel}" if parent_rel else self._lab_dir
 
-        self._run_script("prep_create.sh", [self._lab_dir, guest_parent, filename])
-
         with tempfile.TemporaryDirectory(prefix="forenai_create_") as tmp:
             host_file = Path(tmp) / filename
             build_evidence_file(host_file, content, line_ending="\n")
+            self._run_script("prep_create.sh", [self._lab_dir, guest_parent, filename])
             self._machine.guest_copyto(
                 host_src=host_file,
                 guest_target_dir=guest_parent,
@@ -1393,7 +1622,7 @@ class LinuxAdapter(OSAdapter):
             "transfer_file.sh",
             [mode.value, self._lab_dir, src_rel, dst_parent, dst_name],
         )
-        ts = datetime.fromtimestamp(int(epoch_str), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts = self._parse_epoch_utc(epoch_str)
         return ts, EvidenceType.FILESYSTEM, f"lab/{dst_rel}"
 
     def copy_file(self, src_rel: str, dst_rel: str) -> ArtifactMeta:
@@ -1407,7 +1636,18 @@ class LinuxAdapter(OSAdapter):
 
     @staticmethod
     def parse_trashinfo(text: str) -> tuple[str, str]:
-        """XDG Trash .trashinfo 텍스트에서 (original_path, utc_iso8601) 파싱."""
+        """
+        XDG Trash `.trashinfo` 텍스트에서 원본 경로와 UTC ISO 8601 삭제 시각을 파싱합니다.
+
+        Args:
+            text: `.trashinfo` 파일의 전체 UTF-8 텍스트.
+
+        Returns:
+            `(URL 디코딩된 원본 경로, "YYYY-MM-DDTHH:MM:SSZ" UTC 시각)` `tuple`.
+
+        Raises:
+            ArtifactError: `Path=` 또는 `DeletionDate=`가 누락되었거나 시각 형식이 유효하지 않은 경우.
+        """
         orig_path = ""
         del_date = ""
         for line in text.splitlines():
@@ -1419,8 +1659,11 @@ class LinuxAdapter(OSAdapter):
         if not orig_path or not del_date:
             raise ArtifactError(f"유효하지 않은 .trashinfo 형식입니다:\n{text}")
 
-        normalized = del_date.rstrip("Z")
-        dt = datetime.fromisoformat(normalized).replace(tzinfo=timezone.utc)
+        try:
+            dt = datetime.fromisoformat(del_date)
+        except ValueError as exc:
+            raise ArtifactError(f"유효하지 않은 .trashinfo 삭제 시각입니다: {del_date!r}") from exc
+        dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
         return orig_path, dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def recycle_file(self, rel_path: str) -> ArtifactMeta:
@@ -1442,7 +1685,9 @@ class LinuxAdapter(OSAdapter):
 
 
 class WindowsAdapter(OSAdapter):
-    """Windows 게스트 어댑터 — 기본 PowerShell + 실제 $Recycle.Bin($I/$R) 파싱."""
+    """
+    Windows 게스트 어댑터입니다(기본 PowerShell + 실제 `$Recycle.Bin` `$I`/`$R` 파싱).
+    """
 
     __slots__ = ("_drive", "_lab_dir")
 
@@ -1457,6 +1702,8 @@ class WindowsAdapter(OSAdapter):
     ) -> None:
         super().__init__(machine, username, password)
         self._drive = require_non_empty_str(drive, "drive").rstrip("\\")
+        if not re.fullmatch(r"[A-Za-z]:", self._drive):
+            raise ValueError(f"drive는 'D:' 형식이어야 합니다. (입력: {drive!r})")
         self._lab_dir = f"{self._drive}\\lab"
 
     @property
@@ -1525,18 +1772,17 @@ class WindowsAdapter(OSAdapter):
         filename = rel_path.rsplit("/", 1)[-1]
         guest_parent = f"{self._lab_dir}\\{self._to_win_rel(parent_rel)}" if parent_rel else self._lab_dir
 
-        self._run_ps_script(
-            "prep_create.ps1",
-            env_vars={
-                "FORENAI_LAB_ROOT": self._lab_dir,
-                "FORENAI_PARENT": guest_parent,
-                "FORENAI_NAME": filename,
-            },
-        )
-
         with tempfile.TemporaryDirectory(prefix="forenai_create_") as tmp:
             host_file = Path(tmp) / filename
             build_evidence_file(host_file, content, line_ending="\r\n")
+            self._run_ps_script(
+                "prep_create.ps1",
+                env_vars={
+                    "FORENAI_LAB_ROOT": self._lab_dir,
+                    "FORENAI_PARENT": guest_parent,
+                    "FORENAI_NAME": filename,
+                },
+            )
             self._machine.guest_copyto(
                 host_src=host_file,
                 guest_target_dir=guest_parent,
@@ -1580,7 +1826,18 @@ class WindowsAdapter(OSAdapter):
 
     @staticmethod
     def parse_recycle_i_file(data: bytes) -> tuple[str, str]:
-        """Windows $Recycle.Bin $I 바이너리(v1/v2)에서 (original_path, utc_iso8601) 파싱."""
+        """
+        Windows `$Recycle.Bin` `$I` 바이너리(v1/v2)에서 원본 경로와 UTC 삭제 시각을 파싱합니다.
+
+        Args:
+            data: 게스트 `$Recycle.Bin`에서 복사해 온 `$I...` 파일의 원시 바이트.
+
+        Returns:
+            `(UTF-16-LE 디코딩된 원본 경로, "YYYY-MM-DDTHH:MM:SSZ" UTC 시각)` `tuple`.
+
+        Raises:
+            ArtifactError: 파일 크기 부족, 잘못된 FILETIME, 미지원 버전, 잘린 경로 또는 UTF-16 디코딩에 실패한 경우.
+        """
         if len(data) < 28:
             raise ArtifactError(f"$I 파일 크기가 너무 작습니다: {len(data)} bytes")
 
@@ -1591,15 +1848,19 @@ class WindowsAdapter(OSAdapter):
         epoch_sec = (filetime - WINDOWS_EPOCH_OFFSET_100NS) / 10_000_000
         ts_utc = datetime.fromtimestamp(epoch_sec, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        if version == 2:
-            char_len = struct.unpack_from("<I", data, 24)[0]
-            raw_path = data[28 : 28 + char_len * 2]
-            orig_path = raw_path.decode("utf-16-le", errors="strict").rstrip("\x00")
-        elif version == 1:
-            raw_path = data[24:544]
-            orig_path = raw_path.decode("utf-16-le", errors="strict").split("\x00", 1)[0]
-        else:
-            raise ArtifactError(f"지원하지 않는 $I 버전입니다: {version}")
+        try:
+            if version == 2:
+                char_len = struct.unpack_from("<I", data, 24)[0]
+                end = 28 + char_len * 2
+                if len(data) < end:
+                    raise ArtifactError(f"$I v2 경로 데이터가 잘렸습니다: expected>={end}, actual={len(data)}")
+                orig_path = data[28:end].decode("utf-16-le", errors="strict").rstrip("\x00")
+            elif version == 1:
+                orig_path = data[24:544].decode("utf-16-le", errors="strict").split("\x00", 1)[0]
+            else:
+                raise ArtifactError(f"지원하지 않는 $I 버전입니다: {version}")
+        except UnicodeDecodeError as exc:
+            raise ArtifactError(f"$I 원본 경로 UTF-16 디코딩 실패: {exc}") from exc
 
         return orig_path, ts_utc
 
