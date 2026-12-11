@@ -270,7 +270,9 @@ def validate_actions(actions):
 
             if path not in existing_files:
                 raise ValueError(
-                    f"존재하지 않는 원본 파일: {path}"
+                    f"존재하지 않는 원본 파일: {path}\n"
+                    f"작업 ID: {action_id}, 유형: {action}\n"
+                    f"이 작업 직전 존재하는 파일(정규화 경로): {sorted(existing_files)}"
                 )
 
             if "destination" not in item:
@@ -330,7 +332,9 @@ def validate_actions(actions):
 
             if path not in existing_files:
                 raise ValueError(
-                    f"휴지통으로 이동할 파일이 없습니다: {path}"
+                    f"휴지통으로 이동할 파일이 없습니다: {path}\n"
+                    f"작업 ID: {action_id}, 유형: {action}\n"
+                    f"이 작업 직전 존재하는 파일(정규화 경로): {sorted(existing_files)}"
                 )
 
             existing_files.remove(path)

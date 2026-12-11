@@ -11,6 +11,7 @@ import os
 import json
 import re
 from pathlib import Path
+from copy import deepcopy
 
 from ai.difficulty_generator import (
     build_difficulty_prompt,
@@ -29,7 +30,9 @@ from openai import (
     APIStatusError
 )
 
-from ai.scenario_validator import validate_scenario
+from ai.scenario_validator import validate_scenario, validate_metadata, validate_actions
+from ai.question_planner import select_question_slots, apply_question_wording
+from ai.action_planner import rebuild_action_plan
 from ai.question_validator import normalize_questions
 
 from ai.exceptions import (
@@ -361,6 +364,11 @@ def generate_scenario(
         + build_required_evidence_prompt(scenario_type)
     )
     
+    if scenario_type is not None:
+        system_prompt += ("\n\n첫 번째 create는 사건의 핵심 PDF/DOCX/XLSX 문서로 구성하세요. "
+                          "나머지 파일에는 필수 보조 증거와 일반 업무 문서를 포함하세요. "
+                          "합성 DB는 보조 증거로 유지하고 일반 업무 파일에 방해 작업을 구성하세요.")
+
     user_prompt = (
         f"실습 목표: {objective}\n"
         f"난이도: {difficulty}\n\n"
@@ -383,6 +391,20 @@ def generate_scenario(
     ]
 
     last_error = None
+    original_messages = messages[:]
+    locked_plan = None
+    slots = None
+    wording_messages = None
+    rebuilt = False
+
+    def validate_complete(scenario):
+        scenario = validate_scenario(scenario)
+        scenario = validate_scenario_evidence(scenario, scenario_type)
+        if scenario["difficulty"] != difficulty:
+            raise ValueError("요청한 난이도와 일치하지 않습니다.")
+        scenario = normalize_questions(scenario)
+        scenario = validate_difficulty(scenario, difficulty)
+        return validate_evidence_visibility(scenario)
 
     with OpenAI(
         api_key=api_key,
@@ -390,70 +412,102 @@ def generate_scenario(
         timeout=120.0,
         max_retries=0
     ) as client:
-
         for attempt in range(MAX_RETRIES):
-
-            result = request_ai(
-                client,
-                model,
-                messages
-            )
-
+            result = request_ai(client, model, messages)
             try:
+                if locked_plan is not None:
+                    # Accept a plain JSON object or a single Markdown JSON fence.
+                    text = result.strip()
+                    fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
+                    payload = json.loads(fenced.group(1) if fenced else text)
+                    plan = locked_plan
+                    if rebuilt:
+                        if not isinstance(payload, dict) or not isinstance(payload.get("description"), str) or not payload["description"].strip():
+                            raise ValueError("재구성된 작업에 맞는 description도 작성하세요.")
+                        plan = dict(locked_plan, description=payload["description"].strip())
+                    return validate_complete(apply_question_wording(plan, slots, payload))
 
                 scenario = extract_json(result)
-
-                # 상세 유효성 검사
-                scenario = validate_scenario(scenario)
-
-                # 사건 유형별 필수 증거 검사
-                scenario = validate_scenario_evidence(
-                    scenario,
-                    scenario_type
-                )
-                # 요청 난이도와 일치하는지 확인
-                if scenario["difficulty"] != difficulty:
-
-                    raise ValueError(
-                        "요청한 난이도와 일치하지 않습니다."
-                    )
-
-                # 실습 문제 표준화
-                scenario = normalize_questions(
-                    scenario
-                )
-
-                # 난이도별 생성 조건 검증
-                scenario = validate_difficulty(
-                    scenario,
-                    difficulty
-                )
-
-                # 최종 증거 확인 가능성 검사
-                scenario = validate_evidence_visibility(scenario)
-
-                return scenario
+                # Validate the plan independently before attempting question repair.
+                plan_check = dict(scenario, questions=[{}])
+                validate_metadata(plan_check)
+                if plan_check["difficulty"] != difficulty:
+                    raise ValueError("요청한 난이도와 일치하지 않습니다.")
+                try:
+                    return validate_complete(deepcopy(scenario))
+                except ValueError as question_error:
+                    # Reuse valid actions first; rebuild only if that fails.
+                    try:
+                        validate_actions(plan_check["actions"])
+                        validate_scenario_evidence(plan_check, scenario_type)
+                        slots = select_question_slots(scenario, difficulty, scenario_type)
+                        locked_plan = dict(scenario, questions=[])
+                        rebuilt = False
+                    except ValueError as plan_error:
+                        if scenario_type is None:
+                            raise
+                        try:
+                            locked_plan, slots = rebuild_action_plan(scenario, difficulty, scenario_type)
+                            rebuilt = True
+                        except ValueError as rebuild_error:
+                            raise ValueError(f"최초 오류: {question_error} / 작업 검증: {plan_error} / 재구성: {rebuild_error}") from rebuild_error
+                    wording_messages = [
+                        {"role": "system", "content": (
+                            "당신은 교육용 포렌식 실습 문제 작성자입니다. "
+                            "제공된 사건과 고정 출제 조건을 기반으로 질문 문장만 작성하세요. "
+                            "파일 작업과 출제 대상은 변경하지 마세요. "
+                            "각 문항에 실제 문서 내용이나 공통 사건 키워드 단서를 포함하고 "
+                            "정답 파일명, 경로, 시각, 작업 ID를 노출하지 마세요. "
+                            "filename은 파일명, filepath는 경로 또는 위치, timestamp는 시각을 질문하세요. "
+                            "create는 생성/작성/포함된/원본, copy는 복사본/사본, "
+                            "move는 이동/옮겨진, rename은 변경/최종, recycle은 휴지통/삭제 표현을 사용하세요. "
+                            "생성 시각과 휴지통 이동 시각을 혼동하지 마세요. "
+                            "합성 기록은 실제 수집 기록이라고 단정하지 마세요. "
+                            "반드시 순수 JSON 객체만 반환하세요. 예: "
+                            '{"questions":[{"id":1,"question":"질문 문장"}]}.'
+                        )},
+                        {"role": "user", "content": json.dumps({
+                            "scenario": locked_plan, "fixed_slots": slots,
+                            "previous_error": str(question_error)
+                        }, ensure_ascii=False)}
+                    ]
+                    if rebuilt:
+                        wording_messages[0]["content"] += (
+                            "\n작업이 재구성되었으므로 JSON 최상위에 description 문자열도 작성하세요. "
+                            "기존 사건 배경과 문서 내용은 유지하되 새 작업에 맞게 설명하고 "
+                            "실제로 수행되지 않은 행위는 단정하지 마세요."
+                        )
+                    last_error = question_error
+                    messages = wording_messages[:]
+                    continue
 
             except ValueError as error:
-
                 last_error = error
-
-                messages.append({
-                    "role": "assistant",
-                    "content": result
-                })
-
-                messages.append({
-                    "role": "user",
-                    "content": (
-                        f"이전 응답의 오류: {error}\n"
-                        "오류를 수정하여 다시 생성하세요.\n"
-                        "정해진 JSON 구조를 유지하세요.\n"
-                        f"실습 목표: {objective}\n"
-                        f"난이도: {difficulty}\n"
-                        "JSON 객체만 반환하세요."
-                    )
-                })
+                if locked_plan is not None:
+                    messages = wording_messages + [
+                        {"role": "assistant", "content": result},
+                        {"role": "user", "content": (
+                            f"질문 작성 오류: {error}\n"
+                            "고정 출제 조건은 유지하고 질문 문장만 수정하세요. "
+                            "id와 question만 포함한 questions JSON 객체를 반환하세요."
+                            + (" 최상위 description도 작성하세요." if rebuilt else "")
+                        )}
+                    ]
+                else:
+                    messages = original_messages + [
+                        {"role": "assistant", "content": result},
+                        {"role": "user", "content": (
+                            f"이전 응답의 오류: {error}\n"
+                            "오류가 발생한 작업과 그에 의존하는 후속 항목만 수정하세요. "
+                            "작업 직전 존재하는 전체 상대 경로를 사용하고, "
+                            "질문 action_id와 answer_type을 일치시키세요. "
+                            "가능한 정상 파일 내용과 작업 ID를 유지하세요. "
+                            "파일 개수 오류라면 누락 파일을 추가하거나 불필요한 파일을 제거하고 난이도와 필수 증거 조건을 맞추세요. "
+                            f"실습 목표: {objective}\n난이도: {difficulty}\n"
+                            f"사건 유형: {scenario_type or '자유 주제'}\n"
+                            "수정된 전체 JSON 객체만 반환하세요."
+                        )}
+                    ]
 
     raise AIGenerationError(
         f"AI 사건 설계에 {MAX_RETRIES}회 실패했습니다. "

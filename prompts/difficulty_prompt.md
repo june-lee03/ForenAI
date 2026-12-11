@@ -214,3 +214,18 @@ DB, PDF, DOCX, XLSX, TXT를 모두 create 개수에 포함한다.
 
 JSON 반환 직전에 action이 create인 객체의
 개수를 반드시 다시 계산한다.
+
+## 고급 경로 연결 예시 (실제 사건에 맞춰 이름 변경)
+
+| 작업 ID | action | path | destination |
+|---|---|---|---|
+| 1 | create | workspace/source.docx | 없음 |
+| 8 | copy | workspace/source.docx | workspace/review/source_copy.docx |
+| 9 | move | workspace/review/source_copy.docx | workspace/archive/source_copy.docx |
+| 10 | rename | workspace/archive/source_copy.docx | workspace/archive/final.docx |
+| 11 | recycle | workspace/source.docx | 없음 |
+
+위 표는 핵심 작업만 발췌한 예시다. 나머지 create 6개와 방해 작업 3개도 구성해야 한다.
+문항은 11번 filename/timestamp와 10번 filename/filepath를 참조한다.
+9번과 10번의 path는 각각 직전 작업의 destination과 정확하게 일치한다.
+이동하거나 이름을 바꾼 사본을 이전 경로 또는 파일명만으로 참조하지 않는다.
