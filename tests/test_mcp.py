@@ -405,7 +405,10 @@ class TestAutopsyConnector(unittest.TestCase):
                 opened = closed_conn.open_case(parent)
                 self.assertEqual(opened["status"], "launched")
                 self.assertEqual(opened["pid"], 4321)
-                self.assertEqual(opened["aut_path"], aut_file.as_posix())
+                self.assertEqual(
+                    Path(opened["aut_path"]).resolve(),
+                    aut_file.resolve()
+                )
 
             # 2) delete_case 시 rmtree PermissionError -> MCPError 래핑
             with patch("mcp_tools.autopsy_connector.shutil.rmtree", side_effect=PermissionError("locked")):
