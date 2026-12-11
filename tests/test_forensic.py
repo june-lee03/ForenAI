@@ -21,8 +21,17 @@ from forensic import (
     VMProfile,
     VMProfileStore,
 )
-from forensic.classes import DiskFormat, LinuxAdapter, Machine, VBox, WindowsAdapter, coerce_enum
-from forensic.evidence_collector import EvidenceCollector
+from forensic.classes import (
+    ArtifactError,
+    DiskFormat,
+    LinuxAdapter,
+    Machine,
+    VBox,
+    VBoxCommandError,
+    WindowsAdapter,
+    coerce_enum,
+)
+from forensic.evidence_collector import EvidenceCollector, collect_evidence
 from forensic.file_builders import build_evidence_file
 from forensic.file_operations import FileOperator, validate_rel_path
 
@@ -319,7 +328,7 @@ class TestCollectorAndController(unittest.TestCase):
         self.assertEqual(payload["sha256"], "a" * 64)
         self.assertIsNone(payload["error"])
         self.assertEqual(len(payload["results"]), 5)
-        mock_collect.assert_called_once_with("case001")
+        mock_collect.assert_called_once_with("case001", config=cfg, vbox=mock_vbox)
         mock_clone.delete.assert_called_once()
 
     def test_run_scenario_failure_still_cleans_up(self) -> None:
@@ -557,6 +566,185 @@ class TestEvidenceFileBuildersAndExtensions(unittest.TestCase):
         validated = FileOperator.validate_scenario(disguise_scenario, allow_extension_change=True)
         self.assertEqual(len(validated), 2)
         self.assertEqual(SupportedExtension.PDF.value, ".pdf")
+
+    def test_strict_content_validation_and_edge_cases(self) -> None:
+        # 예약 id 컬럼, 대소문자 중복 컬럼, 행간 컬럼 불일치, 비기본 타입, NaN/Inf, 잘못된 CSV, 빈 PDF/DOCX, XML 제어문자 거부
+        bad_cases = [
+            ("doc.pdf", "   "),
+            ("doc.docx", ""),
+            ("doc.pdf", "hello\x00world"),
+            ("doc.docx", "hello\x0bworld"),
+            ("sheet.xlsx", "only_one_col\n1"),
+            ("sheet.xlsx", "a,a\n1,2"),
+            ("sheet.xlsx", "a,b\n1"),
+            ("sheet.xlsx", "a,b\n1,2\x0c"),
+            ("hist.db", json.dumps({"table": "records", "records": [{"id": 1, "x": "a"}]})),
+            ("hist.db", json.dumps({"table": "records", "records": [{"Name": "a", "name": "b"}]})),
+            ("hist.db", json.dumps({"table": "records", "records": [{"a": 1}, {"b": 2}]})),
+            ("hist.db", json.dumps({"table": "records", "records": [{"a": {"nested": 1}}]})),
+            ("hist.db", '{"table": "records", "records": [{"a": NaN}]}'),
+        ]
+        for path, content in bad_cases:
+            with self.subTest(path=path, content=content):
+                with self.assertRaises(ValueError):
+                    FileOperator.validate_scenario({
+                        "actions": [{"id": 1, "action": "create", "path": path, "content": content}]
+                    })
+
+        # build_evidence_file 실패 시 부모 폴더 생성 부작용 없음 + str 경로 허용
+        with tempfile.TemporaryDirectory(prefix="forenai_fb_") as tmp:
+            bad_dir = Path(tmp) / "should_not_exist"
+            with self.assertRaises(ValueError):
+                build_evidence_file(str(bad_dir / "empty.pdf"), "   ")
+            self.assertFalse(bad_dir.exists())
+
+            ok_path = build_evidence_file(str(Path(tmp) / "sub" / "ok.pdf"), "정상 PDF")
+            self.assertTrue(ok_path.is_file())
+
+    def test_file_operator_linux_case_resolution_and_guardrails(self) -> None:
+        # 대소문자가 다른 경로 참조 시 생성 시점의 실제 경로로 어댑터에 전달(Linux ext4 대응)
+        recorded: list[tuple[str, ...]] = []
+
+        class RecordingAdapter(DummyAdapter):
+            def create_file(self, rel_path: str, content: str):
+                recorded.append(("create", rel_path))
+                return super().create_file(rel_path, content)
+
+            def copy_file(self, src_rel: str, dst_rel: str):
+                recorded.append(("copy", src_rel, dst_rel))
+                return super().copy_file(src_rel, dst_rel)
+
+            def recycle_file(self, rel_path: str):
+                recorded.append(("recycle", rel_path))
+                return super().recycle_file(rel_path)
+
+        op = FileOperator(RecordingAdapter(), action_delay_sec=0)
+        results, err = op.execute_actions([
+            {"id": 1, "action": "create", "path": "Docs/Report.txt", "content": "hi"},
+            {"id": 2, "action": "copy", "path": "docs/report.txt", "destination": "Backup/Copy.txt"},
+            {"id": 3, "action": "recycle", "path": "DOCS/REPORT.TXT"},
+        ])
+        self.assertIsNone(err)
+        self.assertEqual(len(results), 3)
+        self.assertEqual(recorded[1], ("copy", "Docs/Report.txt", "Backup/Copy.txt"))
+        self.assertEqual(recorded[2], ("recycle", "Docs/Report.txt"))
+
+        # NaN / Inf / bool action_delay_sec 차단
+        for bad_delay in (-1, float("nan"), float("inf"), True):
+            with self.assertRaises(ValueError):
+                FileOperator(DummyAdapter(), action_delay_sec=bad_delay)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                VMController(action_delay_sec=bad_delay)  # type: ignore[arg-type]
+
+        # .trashinfo %/공백 roundtrip + 타임존 오프셋 + 잘린 $I v2 ArtifactError 변환
+        self.assertEqual(
+            LinuxAdapter.parse_trashinfo(
+                "[Trash Info]\nPath=lab/50%25%20report.pdf\nDeletionDate=2026-12-08T19:00:00+09:00\n"
+            ),
+            ("lab/50% report.pdf", "2026-12-08T10:00:00Z"),
+        )
+        trunc_i = struct.pack("<QQQI", 2, 100, 133_000_000_000_000_000, 50) + b"ab"
+        with self.assertRaises(ArtifactError):
+            WindowsAdapter.parse_recycle_i_file(trunc_i)
+
+        # 손상된 vm_profiles.json -> ForensicError
+        with tempfile.TemporaryDirectory(prefix="forenai_badprof_") as tmp:
+            bad_json = Path(tmp) / "vm_profiles.json"
+            bad_json.write_text("{corrupt", encoding="utf-8")
+            with self.assertRaises(ForensicError):
+                VMProfileStore(bad_json).load_all()
+
+    def test_collect_evidence_injected_config_and_controller_guards(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="forenai_custom_out_") as tmp:
+            out_dir = Path(tmp) / "custom_outputs"
+            disk_vdi = Path(tmp) / "lab.vdi"
+            disk_vdi.write_bytes(b"VDI")
+            cfg = VMConfig(vm_name="base-vm", output_dir=str(out_dir))
+
+            mock_vbox = MagicMock()
+
+            def fake_clone(_src, dst):
+                p = Path(dst)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"CUSTOM-RAW-IMAGE")
+                return p
+
+            mock_vbox.clone_medium_raw.side_effect = fake_clone
+            EvidenceCollector.register_case_disk("case_injected", disk_vdi)
+            try:
+                res = collect_evidence("case_injected", config=cfg, vbox=mock_vbox)
+            finally:
+                EvidenceCollector.unregister_case_disk("case_injected")
+
+            self.assertEqual(len(str(res["sha256"])), 64)
+            self.assertTrue((out_dir / "case_injected" / "evidence.raw").is_file())
+
+            # 안전하지 않은 case_id 차단
+            for bad_cid in ("../escape", "bad:id", "a/b", "a\\b"):
+                with self.assertRaises(ValueError):
+                    collect_evidence(bad_cid, config=cfg, vbox=mock_vbox)
+
+        # run_scenario 빈 case_id / base_vm 차단 + shutdown_guest 오류 시에도 shutdown_gracefully 보장
+        ctrl = VMController(config=VMConfig(vm_name="base-vm"), vbox=MagicMock(), action_delay_sec=0)
+        with self.assertRaises(ValueError):
+            ctrl.run_scenario(sample_scenario(), case_id="   ")
+        with self.assertRaises(ValueError):
+            ctrl.run_scenario(sample_scenario(), base_vm="")
+
+        mock_vbox2 = MagicMock()
+        mock_base = MagicMock()
+        mock_clone = MagicMock()
+        mock_vbox2.find_machine.return_value = mock_base
+        mock_base.has_snapshot.return_value = True
+        mock_base.clone.return_value = mock_clone
+
+        class FailingShutdownAdapter(DummyAdapter):
+            def shutdown_guest(self, admin_username=None, admin_password=None) -> None:
+                raise VBoxCommandError("guest shutdown timeout", returncode=-1)
+
+        ctrl2 = VMController(config=VMConfig(vm_name="base-vm"), vbox=mock_vbox2, action_delay_sec=0)
+        with patch("forensic.vm_controller.OSAdapter.for_machine", return_value=FailingShutdownAdapter()):
+            res2 = ctrl2.run_scenario(sample_scenario(), case_id="case_shut")
+        self.assertEqual(res2.status, Status.FAILED)
+        mock_clone.shutdown_gracefully.assert_called_once()
+        mock_clone.delete.assert_called_once()
+
+    def test_vbox_machine_and_adapter_edge_guards(self) -> None:
+        vbox = VBox(vboxmanage_path="VBoxManage")
+        # VBox.run OSError -> VBoxCommandError
+        with patch("forensic.classes.subprocess.run", side_effect=PermissionError("denied")):
+            with self.assertRaises(VBoxCommandError):
+                vbox.run("--version")
+
+        # export_ova 디렉터리 경로 차단
+        with tempfile.TemporaryDirectory(prefix="forenai_ova_dir_") as tmp:
+            fake_dir = Path(tmp) / "not_a_file.ova"
+            fake_dir.mkdir()
+            with self.assertRaises(ValueError):
+                vbox.export_ova("base-001", fake_dir, overwrite=True)
+
+        # Machine.clone(snapshot="") 차단
+        m = Machine(vbox, "base-001", "uuid-1")
+        with self.assertRaises(ValueError):
+            m.clone("clone-1", snapshot="")
+
+        # Machine.find_lab_disk: 컨트롤러 이름에 ':' 포함 시 rsplit(":", 2) 정상 파싱
+        with (
+            patch.object(
+                Machine,
+                "list_disks",
+                return_value=[{"controller": "SATA:0", "port": 1, "device": 0, "path": Path("C:/VMs/lab.vdi")}],
+            ),
+            patch.object(Machine, "get_extradata", return_value="SATA:0:1:0"),
+        ):
+            self.assertEqual(m.find_lab_disk(), Path("C:/VMs/lab.vdi"))
+
+        # WindowsAdapter 잘못된 드라이브 문자 차단 & LinuxAdapter._parse_epoch_utc 검증
+        with self.assertRaises(ValueError):
+            WindowsAdapter(m, "forensic", "pw", drive="D")
+        self.assertEqual(LinuxAdapter._parse_epoch_utc("busybox notice\n1765152000\n"), "2025-12-08T00:00:00Z")
+        with self.assertRaises(ArtifactError):
+            LinuxAdapter._parse_epoch_utc("not-an-epoch")
 
 
 if __name__ == "__main__":
