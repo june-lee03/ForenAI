@@ -12,6 +12,7 @@ from ai.evidence_visibility_validator import (
 )
 from ai.question_validator import (
     SUPPORTED_ANSWER_TYPES, is_valid_question_text, normalize_questions,
+    action_file_roles, validate_question_meaning,
 )
 
 
@@ -124,10 +125,15 @@ def apply_question_wording(scenario, slots, payload):
         raise ValueError('선정된 모든 질문 ID의 문장을 작성하세요.')
     result = deepcopy(scenario)
     actions = {a['id']: a for a in result['actions']}
+    roles = action_file_roles(result['actions'])
     result['questions'] = []
     for slot in slots:
         text = texts[slot['id']]
         op = actions[slot['action_id']]['action']
+        try:
+            validate_question_meaning(text, op, slot['answer_type'], roles.get(slot['action_id']))
+        except ValueError as error:
+            raise ValueError(f"문제 {slot['id']}: {error}") from error
         if not is_valid_question_text(text, op, slot['answer_type']):
             raise ValueError(f"문제 {slot['id']}: {op}/{slot['answer_type']}에 맞는 질문을 작성하세요: {text}")
         # Do not accept a creation-time question about recycling (or vice versa).

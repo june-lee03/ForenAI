@@ -138,6 +138,8 @@ def is_valid_question_text(text, action_type, answer_type):
         return False
 
     text = text.strip()
+    if has_multiple_answer_requests(text):
+        return False
     lower_text = text.casefold()
 
     # 지원하지 않는 증거 관련 질문 차단
@@ -271,6 +273,9 @@ def is_valid_question_text(text, action_type, answer_type):
     # 생성 시각 질문은 실제 생성 관련 표현을 요구
     if action_type == "create" and answer_type == "timestamp":
 
+        if any(word in text for word in ("휴지통", "삭제")):
+            return False
+
         creation_time_keywords = [
             "생성",
             "만들어진",
@@ -293,6 +298,76 @@ def is_valid_question_text(text, action_type, answer_type):
     return True
 
 
+# 파일 객체의 계보: 원본과 복사본을 경로 변경 이후에도 구분한다.
+# 실행 계획에 대한 정보이며, 디스크에서 관측한 증거와는 구별한다.
+def action_file_roles(actions):
+    active = {}
+    roles = {}
+    for action in actions:
+        op = action.get("action")
+        path = str(action.get("path", "")).casefold()
+        destination = str(action.get("destination", "")).casefold()
+        role = active.get(path)
+        if op == "create":
+            role = "original"
+            active[path] = role
+        elif op == "copy":
+            role = "copy" if role is not None else None
+            active[destination] = role
+        elif op in {"move", "rename"}:
+            active.pop(path, None)
+            active[destination] = role
+        elif op == "recycle":
+            active.pop(path, None)
+        roles[action.get("id")] = role
+    return roles
+
+
+# 명시적으로 서로 다른 답을 요구하는 연결형 의문 표현만 차단한다.
+# 단서 설명에 등장하는 파일명/경로/시각 단어 자체는 금지하지 않는다.
+_COMPOUND_QUESTION = re.compile(
+    r"(?:무엇|어디|언제|어느\s*(?:파일|문서|경로|위치))"
+    r"(?:이며|이고|이고서|였으며|였고|인지\s*(?:와|및|그리고)|인가\s*(?:와|및|그리고))"
+    r"|(?:무슨|어떤)\s*(?:파일|문서)(?:인지를|인지)\s*(?:와|및|그리고)"
+    r"|(?:파일명|문서명|이름|경로|위치|시각|시간)\s*(?:과|와|및|그리고)\s*(?:파일명|문서명|이름|경로|위치|시각|시간)\s*(?:은|는|을|를|이|가)"
+)
+
+
+def has_multiple_answer_requests(text):
+    if not isinstance(text, str):
+        return False
+    return text.count("?") + text.count("？") > 1 or bool(_COMPOUND_QUESTION.search(text))
+
+
+def has_recycle_role_conflict(text, role):
+    """Detect explicit subject/role contradictions, not general Korean semantics.
+
+    '원래 파일명' and '복사본의 원래 이름' are valid trash metadata terms.
+    """
+    if not isinstance(text, str) or role not in {"original", "copy"}:
+        return False
+    wrong = r"(?:복사본|사본)" if role == "original" else r"(?:원본\s*(?:문서|파일)|원본)"
+    # Explicit subject: '복사본이 휴지통으로 이동...' / '원본 문서를 삭제...'.
+    subject = wrong + r"\s*(?:이|가|은|는|을|를)\s*(?:직접\s*|실제로\s*|최종적으로\s*)?(?:휴지통|삭제)"
+    # Explicit modifier: '휴지통으로 이동된 복사본의 ...'.
+    modifier = r"(?:휴지통(?:으로|에)?\s*(?:이동(?:된|한|되었던)|옮겨진|보내진)|삭제된)\s*" + wrong + r"(?=\s|의|이|가|은|는|을|를|[.,?!]|$)"
+    for match in re.finditer(subject + "|" + modifier, text):
+        # Do not treat a plainly negated statement as a contradictory assertion.
+        tail = text[match.end():match.end() + 45]
+        if re.match(r"[^,.?!]{0,30}(?:아니|않|없(?:다|음|는))", tail):
+            continue
+        return True
+    return False
+
+
+def validate_question_meaning(text, action_type, answer_type, role=None):
+    if has_multiple_answer_requests(text):
+        raise ValueError("한 문항은 하나의 정답 항목만 질문해야 합니다. 단서는 평서형 수식어로 작성하세요.")
+    if action_type == "recycle" and has_recycle_role_conflict(text, role):
+        label = "원본" if role == "original" else "복사본"
+        raise ValueError(f"휴지통 이동 대상은 {label}입니다. 원본과 복사본을 구분하여 질문하세요.")
+
+
 # 실습 문제 정규화
 def normalize_questions(scenario):
 
@@ -308,6 +383,7 @@ def normalize_questions(scenario):
         for action in scenario["actions"]
     }
 
+    roles = action_file_roles(scenario["actions"])
     used_texts = set()
 
     for question in scenario["questions"]:
@@ -319,6 +395,11 @@ def normalize_questions(scenario):
         action_type = action["action"]
 
         original_text = question.get("question", "")
+
+        try:
+            validate_question_meaning(original_text, action_type, answer_type, roles.get(action_id))
+        except ValueError as error:
+            raise ValueError(f"문제 {question['id']}: {error}") from error
 
         valid_text = is_valid_question_text(
             original_text,

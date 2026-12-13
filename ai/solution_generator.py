@@ -9,6 +9,8 @@ from ai.ai_generator import (
     request_ai
 )
 
+from ai.question_validator import action_file_roles, has_recycle_role_conflict
+
 from ai.exceptions import (
     AIConfigError,
     AIGenerationError
@@ -290,6 +292,43 @@ def merge_solutions(answer_data, solution_data):
     return result
 
 
+# 계획상의 대상 작업과 파일 계보를 AI에 전달한다. 실제 실행 결과라고 단정하지 않는다.
+def build_solution_action_context(scenario):
+    actions = scenario.get("actions", [])
+    roles = action_file_roles(actions)
+    action_map = {a["id"]: a for a in actions}
+    context = []
+    for question in scenario["questions"]:
+        aid = question.get("action_id")
+        action = action_map.get(aid)
+        if action is None:
+            continue
+        context.append({
+            "question_id": question["id"],
+            "planned_action": action["action"],
+            "planned_source_path": action.get("path"),
+            "planned_destination": action.get("destination"),
+            "planned_file_role": roles.get(aid),
+        })
+    return context
+
+
+def validate_solution_meaning(solution_data, answer_data, action_context):
+    contexts = {item["question_id"]: item for item in action_context}
+    answers = {item["question_id"]: item for item in answer_data["answers"]}
+    for solution in solution_data["solutions"]:
+        qid = solution["question_id"]
+        context = contexts.get(qid, {})
+        if context.get("planned_action") != "recycle" or answers[qid]["evidence_type"] != "recycle_bin":
+            continue
+        role = context.get("planned_file_role")
+        for text in [*solution["solution_steps"], solution["explanation"]]:
+            if has_recycle_role_conflict(text, role):
+                label = "원본" if role == "original" else "복사본"
+                raise ValueError(f"질문 {qid}: 휴지통 이동 대상은 {label}입니다. 대상 파일의 계보와 정답 근거를 일치시키세요.")
+    return solution_data
+
+
 # HaiGPT 기반 풀이 자동 생성
 def generate_solution(scenario, answer_data):
 
@@ -299,13 +338,15 @@ def generate_solution(scenario, answer_data):
 
     system_prompt = load_solution_prompt()
 
+    action_context = build_solution_action_context(scenario)
     input_data = {
         "case_title": scenario.get("case_title", ""),
         "description": scenario.get("description", ""),
         "objective": scenario.get("objective", ""),
         "difficulty": scenario.get("difficulty", ""),
         "questions": scenario["questions"],
-        "answers": answer_data["answers"]
+        "answers": answer_data["answers"],
+        "planned_question_actions": action_context
     }
 
     user_prompt = (
@@ -358,6 +399,8 @@ def generate_solution(scenario, answer_data):
                     solution_data,
                     answer_data
                 )
+
+                validate_solution_meaning(solution_data, answer_data, action_context)
 
                 return merge_solutions(
                     answer_data,
