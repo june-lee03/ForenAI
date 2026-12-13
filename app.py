@@ -71,6 +71,13 @@ try:  # 선택 기능: Autopsy MCP 어댑터 (B 구현, 12/5까지)
 except ImportError:
     query_evidence = None
 
+try:
+    from mcp_tools.autopsy_connector import (
+        check_autopsy_status, create_autopsy_case, open_autopsy_case, delete_autopsy_case,
+    )
+except ImportError:
+    check_autopsy_status = create_autopsy_case = open_autopsy_case = delete_autopsy_case = None
+
 STATUS_LABEL = {"verified": "검증됨", "not_found": "일치 기록 없음", "unavailable": "미검증(연결 불가)"}
 
 
@@ -263,8 +270,8 @@ SCENARIO_HINT = {
     None: "실습 목표를 직접 입력해 사건을 만듭니다.",
     "information_leak": "회사 내부 자료가 외부로 유출된 정황을 조사합니다.",
     "file_deletion": "중요 업무 문서가 삭제·이동된 기록을 추적합니다.",
-    "web_transfer": "외부 사이트로 자료가 반출된 의혹을 조사합니다. 현재는 TXT 기반 의혹 조사로 제공됩니다.",
-    "messenger_leak": "메신저로 기밀 자료가 공유된 정황을 조사합니다. 현재는 TXT 기반 의혹 조사로 제공됩니다.",
+    "web_transfer": "외부 사이트로 자료가 반출된 의혹을 조사합니다. 교육용 합성 기록과 관련 문서를 비교합니다.",
+    "messenger_leak": "메신저로 기밀 자료가 공유된 정황을 조사합니다. 교육용 합성 기록과 관련 문서를 비교합니다.",
 }
 
 PIPELINE_STEPS = [
@@ -953,20 +960,7 @@ def settings_autopsy() -> None:
     else:
         st.success("Autopsy MCP 어댑터를 불러왔습니다.")
     st.caption("Autopsy 사용 방법은 `docs/forensic_autopsy_user_guide.md`를 참고하세요. 연결 값이 config 파일에 있다면 'config 파일' 탭에서 수정합니다.")
-    if st.button("🔌 MCP 연결 점검 (읽기 전용 조회)", key="check_mcp", disabled=query_evidence is None):
-        try:
-            outcome = query_evidence("__connection_check__", "__connection_check__", None)
-        except Exception as exc:  # noqa: BLE001
-            st.session_state["mcp_check"] = {"status": "unavailable", "error": redact(exc)}
-        else:
-            st.session_state["mcp_check"] = outcome if isinstance(outcome, dict) else {"status": "unavailable", "error": "알 수 없는 응답"}
-    outcome = st.session_state.get("mcp_check")
-    if outcome:
-        label = STATUS_LABEL.get(outcome.get("status"), str(outcome.get("status")))
-        st.markdown(f"**응답 상태:** {label}")
-        if outcome.get("error"):
-            st.caption(redact(outcome["error"]))
-        st.caption("점검용 가짜 사건 ID로 조회하므로 '일치 기록 없음'은 정상일 수 있고, '미검증(연결 불가)'이면 오류 문구에서 원인을 확인하세요.")
+    render_autopsy_status("settings")
     st.divider()
     st.markdown("##### 설정 함수")
     render_setup_actions("autopsy")
@@ -1177,6 +1171,119 @@ def open_case(case_id: str) -> None:
     go_to(NAV_CASE)
 
 
+def render_autopsy_status(key: str) -> None:
+    if check_autopsy_status is None:
+        st.info("Autopsy 상태 확인 함수를 불러올 수 없습니다.")
+        return
+    state = f"autopsy_status_{key}"
+    if st.button("🔌 Autopsy·MCP 상태 확인", key=f"check_{state}"):
+        try:
+            st.session_state[state] = check_autopsy_status()
+        except Exception as exc:
+            st.session_state.pop(state, None)
+            st.error(redact(exc))
+    status = st.session_state.get(state)
+    if status:
+        st.caption("마지막 점검 결과 (현재 상태는 다시 확인하세요)")
+        for label, field in [("설치", "installed"), ("MCP 설정", "mcp_config_enabled"),
+                             ("MCP 서버", "server_running"), ("사건 열림", "case_open")]:
+            st.write(f"{'✅' if status.get(field) else '⚪'} {label}")
+        st.write("열린 사건: " + str(status.get("open_case_name") or "없음"))
+        if status.get("error"):
+            st.caption(redact(status["error"]))
+
+
+def autopsy_case_paths(root: Path, case_id: str) -> list[Path]:
+    """Only accept exact case files inside dedicated nested Autopsy folders."""
+    root = root.resolve()
+    base = root / "autopsy_cases"
+    if base.resolve() != base or not base.is_dir():
+        return []
+    found = []
+    for path in base.glob("*/*.aut"):
+        if (path.is_file() and path.stem == case_id and path.resolve() == path
+                and path.parent.parent == base
+                and path.parent.name.startswith(case_id + "_")
+                and len(list(path.parent.glob("*.aut"))) == 1
+                and not any((path.parent / name).exists() for name in (
+                    "evidence.raw", "scenario.json", "execution_result.json",
+                    "student", "teacher", "student_case.zip", "teacher_answer.zip"))):
+            found.append(path)
+    return sorted(found)
+
+
+def render_autopsy_manager(case_id: str, root: Path) -> None:
+    with st.container(border=True):
+        st.markdown("##### 🧭 Autopsy 원본 증거 관리")
+        if mock_mode or case_id.startswith("mock_"):
+            st.info("Mock 사건은 Autopsy 관리 대상이 아닙니다.")
+            return
+        if any(fn is None for fn in (check_autopsy_status, create_autopsy_case,
+                                     open_autopsy_case, delete_autopsy_case)):
+            st.warning("Autopsy 관리 함수를 불러오지 못했습니다.")
+            return
+        root = root.resolve()
+        if root.parent != Path(REAL_OUTPUT_DIR).resolve() or root.name != case_id:
+            st.error("안전하지 않은 사건 경로입니다.")
+            return
+        base = root / "autopsy_cases"
+        evidence = root / "evidence.raw"
+        if base.resolve() != base or evidence.resolve() != evidence:
+            st.error("연결된 외부 경로는 사용할 수 없습니다.")
+            return
+        prefix = f"autopsy_{case_id}"
+        msg = st.session_state.pop(prefix + "_message", None)
+        if msg:
+            st.success(msg)
+        paths = autopsy_case_paths(root, case_id)
+        st.caption("등록 전에는 Autopsy를 완전히 종료하세요. 기본 분석(Ingest)은 실행하지 않습니다.")
+        if st.button("📁 Autopsy 사건 자동 등록", key=prefix + "_create",
+                     disabled=not evidence.is_file() or bool(paths)):
+            try:
+                with st.spinner("Autopsy 사건 등록 중"):
+                    outcome = create_autopsy_case(case_id, evidence, base, run_ingest=False)
+                if outcome.get("status") != "created" or not autopsy_case_paths(root, case_id):
+                    raise RuntimeError("등록 결과 또는 사건 파일을 확인하지 못했습니다.")
+                st.session_state[prefix + "_message"] = "Autopsy 사건 등록 완료"
+                st.session_state.pop(f"autopsy_status_{case_id}", None)
+                _rerun()
+            except Exception as exc:
+                st.error(redact(exc))
+        if paths:
+            target = st.selectbox("Autopsy 사건 파일", paths,
+                                  format_func=lambda p: str(p.relative_to(base)), key=prefix + "_target")
+            if st.button("📂 Autopsy 사건 열기", key=prefix + "_open"):
+                try:
+                    if target not in autopsy_case_paths(root, case_id):
+                        raise ValueError("사건 파일이 변경되었습니다.")
+                    outcome = open_autopsy_case(target, auto_enable_mcp=True)
+                    if outcome.get("status") != "launched":
+                        raise RuntimeError("Autopsy 실행 결과를 확인하지 못했습니다.")
+                    st.session_state.pop(f"autopsy_status_{case_id}", None)
+                    st.success("실행 요청 완료. 사건이 열린 뒤 아래 상태 확인을 누르세요.")
+                except Exception as exc:
+                    st.error(redact(exc))
+            with st.expander("Autopsy 사건 삭제"):
+                st.warning("Autopsy를 완전히 종료하세요. 선택한 Autopsy 분석 폴더만 삭제하며 원본 RAW와 실습 자료는 유지합니다.")
+                st.code(str(target.parent), language=None)
+                confirmed = st.checkbox("위 Autopsy 사건 폴더 삭제에 동의합니다.", key=prefix + "_confirm_" + target.parent.name)
+                if st.button("Autopsy 사건 삭제", key=prefix + "_delete", disabled=not confirmed):
+                    try:
+                        if target not in autopsy_case_paths(root, case_id):
+                            raise ValueError("삭제 대상이 변경되었습니다.")
+                        outcome = delete_autopsy_case(target, confirm=True)
+                        if outcome.get("status") != "deleted" or target.exists():
+                            raise RuntimeError("삭제 완료 여부를 확인하지 못했습니다.")
+                        st.session_state[prefix + "_message"] = "Autopsy 사건 삭제 완료"
+                        st.session_state.pop(f"autopsy_status_{case_id}", None)
+                        _rerun()
+                    except Exception as exc:
+                        st.error(redact(exc))
+        else:
+            st.info("등록된 Autopsy 사건이 없습니다.")
+        render_autopsy_status(case_id)
+
+
 def page_case():
     page_header("결과 · 채점", "사건 내용을 확인하고, 문제 바로 아래에서 답안을 작성해 채점합니다.")
     case_id = pick_case("사건 선택")
@@ -1205,6 +1312,8 @@ def page_case():
         st.write(scenario["description"])
         st.markdown("**실습 목표**")
         st.write(scenario["objective"])
+
+    render_autopsy_manager(case_id, root)
 
     # ---- 1. 문제와 답안 작성 (문제 바로 아래에 답안란)
     st.markdown("### 1. 문제와 답안 작성")
