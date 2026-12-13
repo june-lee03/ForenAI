@@ -59,6 +59,34 @@ ALLOWED_DIFFICULTIES = {
     "hard"
 }
 
+# 사건 배경은 작업 계획과 별개로 충분한 조사 맥락을 제공한다.
+NARRATIVE_GUIDE = (
+    "description은 사건 유형의 요약이나 학습 목표의 반복이 아닌 구체적인 가상 사건 개요입니다. "
+    "가상 조직과 담당 부서의 업무 상황, 조사 의뢰가 발생한 경위, 의심 정황, "
+    "조사 대상 환경, 학습자의 조사관 역할 및 증거 분석 방향을 자연스러운 한국어 문단으로 작성하세요. "
+    "초급도 4~6문장, 중급과 고급은 5~8문장 정도를 권장하며, "
+    "난이도에 따라 관련 증거 비교와 증거 선별의 맥락을 구체화하세요. "
+    "사건 유형 템플릿의 짧은 소개와 JSON 예시 문구를 그대로 복사하지 마세요. "
+    "최종 actions와 문서 내용에 실제로 대응하는 단서만 사용하고, "
+    "수행되지 않은 파일 작업이나 실제 외부 전송을 확인된 사실로 표현하지 마세요. "
+    "합성 DB는 교육용 합성 기록이라고 명시하고 실제 수집 기록으로 표현하지 마세요. "
+    "정답 파일명, 정확한 경로, 시각, 내부 작업 ID는 공개하지 마세요. "
+    "objective는 실제 questions에서 요구하는 분석 목표를 구체적으로 요약하세요. "
+    "기존 작업 수, 파일 수, 문제 수, 정답 유형과 JSON 구조는 변경하지 마세요."
+)
+
+NARRATIVE_REPAIR_GUIDE = (
+    "기존 description의 가상 조직, 업무 상황, 조사 의뢰 경위 및 조사관 역할을 유지하세요. "
+    "새 작업에 맞지 않는 증거 관련 설명만 수정하고, 배경을 한두 문장으로 축약하지 마세요. "
+    "기존 설명이 짧다면 실제 최종 계획과 일치하는 조사 맥락을 보강하여 "
+    "초급 4~6문장, 중급과 고급 5~8문장 정도의 자연스러운 사건 개요를 작성하세요. "
+    "실행되지 않은 행위나 실제 외부 전송을 단정하지 말고, "
+    "정답 파일명, 경로, 시각, 작업 ID를 노출하지 마세요. "
+    "교육용 합성 기록은 실제 수집 기록과 구분하세요. "
+    "고정된 작업, 출제 조건 및 기존 objective는 변경하지 마세요."
+)
+
+
 REQUIRED_KEYS = {
     "case_title",
     "description",
@@ -369,6 +397,8 @@ def generate_scenario(
                           "나머지 파일에는 필수 보조 증거와 일반 업무 문서를 포함하세요. "
                           "합성 DB는 보조 증거로 유지하고 일반 업무 파일에 방해 작업을 구성하세요.")
 
+    system_prompt += "\n\n[사건 개요 및 실습 목표 작성 규칙]\n" + NARRATIVE_GUIDE
+
     user_prompt = (
         f"실습 목표: {objective}\n"
         f"난이도: {difficulty}\n\n"
@@ -475,7 +505,8 @@ def generate_scenario(
                         wording_messages[0]["content"] += (
                             "\n작업이 재구성되었으므로 JSON 최상위에 description 문자열도 작성하세요. "
                             "기존 사건 배경과 문서 내용은 유지하되 새 작업에 맞게 설명하고 "
-                            "실제로 수행되지 않은 행위는 단정하지 마세요."
+                            "실제로 수행되지 않은 행위는 단정하지 마세요. "
+                            + NARRATIVE_REPAIR_GUIDE
                         )
                     last_error = question_error
                     messages = wording_messages[:]
@@ -490,7 +521,7 @@ def generate_scenario(
                             f"질문 작성 오류: {error}\n"
                             "고정 출제 조건은 유지하고 질문 문장만 수정하세요. "
                             "id와 question만 포함한 questions JSON 객체를 반환하세요."
-                            + (" 최상위 description도 작성하세요." if rebuilt else "")
+                            + (" 최상위 description도 작성하세요. " + NARRATIVE_REPAIR_GUIDE if rebuilt else "")
                         )}
                     ]
                 else:
@@ -505,6 +536,7 @@ def generate_scenario(
                             "파일 개수 오류라면 누락 파일을 추가하거나 불필요한 파일을 제거하고 난이도와 필수 증거 조건을 맞추세요. "
                             f"실습 목표: {objective}\n난이도: {difficulty}\n"
                             f"사건 유형: {scenario_type or '자유 주제'}\n"
+                            "기존 사건 배경과 구체적인 조사 맥락을 유지하고 한두 문장으로 축약하지 마세요. "
                             "수정된 전체 JSON 객체만 반환하세요."
                         )}
                     ]
