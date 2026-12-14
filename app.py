@@ -1028,7 +1028,10 @@ def page_settings():
 
 
 # ---------------------------------------------------------------- 화면 구성 (공통 레이아웃)
-st.set_page_config(page_title="ForenAI", page_icon="🔎", layout="wide")
+st.set_page_config(page_title="ForenAI 교수자", page_icon="🔎", layout="wide")
+if st.get_option("server.address") not in ("127.0.0.1", "localhost", "::1"):
+    st.error("교수자 서버는 localhost에만 바인딩해야 합니다. start_teacher.ps1로 실행하세요.")
+    st.stop()
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 if st.session_state.get("menu") not in NAV_ITEMS:
@@ -1036,7 +1039,7 @@ if st.session_state.get("menu") not in NAV_ITEMS:
 st.session_state.setdefault("show_settings", False)
 
 with st.sidebar:
-    st.markdown("### 🔎 ForenAI")
+    st.markdown("### 🔎 ForenAI · 교수자")
     st.caption("AI 디지털 포렌식 실습 케이스 생성기")
     menu = st.radio("메뉴", NAV_ITEMS, key="menu", on_change=close_settings)
     st.divider()
@@ -1065,7 +1068,7 @@ OUTPUT_DIR = MOCK_OUTPUT_DIR if mock_mode else REAL_OUTPUT_DIR
 
 st.markdown(
     '<div class="fa-hero">'
-    '<div class="fa-hero-title">ForenAI</div>'
+    '<div class="fa-hero-title">ForenAI · 교수자</div>'
     '<div class="fa-hero-sub">실습 목표를 입력하면 AI가 사건을 설계하고, 증거 자료와 정답지를 자동으로 만듭니다.</div>'
     + (badge("MOCK · 배포 금지", "mock") if mock_mode else badge("실제 포렌식 모드", "real"))
     + "</div>",
@@ -1075,7 +1078,7 @@ render_status_banner()
 
 
 # ---------------------------------------------------------------- 1. 사건 생성
-def run_generation(objective: str, difficulty: str, scenario_type) -> None:
+def run_generation(objective: str, difficulty: str, scenario_type, auto_share: bool = True) -> None:
     total = len(PIPELINE_STEPS)
     bar = st.progress(0.0, text="준비 중")
     with st.status("사건을 생성하고 있습니다…", expanded=True) as box:
@@ -1108,6 +1111,9 @@ def run_generation(objective: str, difficulty: str, scenario_type) -> None:
         st.warning("AI 풀이 생성 미완료: " + redact(case["solution_error"]))
     if mock_mode:
         st.warning("MOCK 자료입니다. 실습 자료로 배포하지 마세요.")
+    elif auto_share:
+        from service.classroom_ui import publish_and_display
+        publish_and_display(Path(REAL_OUTPUT_DIR) / case["result"]["case_id"])
     st.button("📄 결과·채점으로 이동", on_click=go_to, args=(NAV_CASE,), use_container_width=True)
 
 
@@ -1143,6 +1149,8 @@ def page_create():
                 height=110,
                 label_visibility="collapsed",
             )
+            auto_share = st.checkbox("사건 생성 후 학생용 외부 링크 자동 발급", value=not mock_mode, disabled=mock_mode)
+            st.caption("체크하면 실제 학생용 자료가 인터넷에 공개됩니다. 가상 정보로만 테스트하세요.")
             run = st.button("🚀 사건 생성", type="primary", use_container_width=True)
 
     with guide_col:
@@ -1162,7 +1170,7 @@ def page_create():
         if not objective.strip():
             st.error("실습 목표를 입력하세요.")
             return
-        run_generation(objective.strip(), difficulty, scenario_type)
+        run_generation(objective.strip(), difficulty, scenario_type, auto_share)
 
 
 # ---------------------------------------------------------------- 2. 결과 · 채점 (한 화면)
@@ -1385,6 +1393,9 @@ def page_case():
                 key=f"{case_id}_student_zip",
             )
             st.caption("MOCK 자료는 배포 금지입니다." if mock_mode else "학생에게는 학생용 ZIP만 배포하세요.")
+
+    from service.classroom_ui import render as render_classroom
+    render_classroom(root, mock_mode)
 
     # ---- 교수용 상세 (접어 둠)
     with st.expander("🧩 교수용 상세 시나리오 · 증거 정보 (학생에게 배포 금지)"):

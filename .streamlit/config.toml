@@ -1,0 +1,5 @@
+[server]
+address = "127.0.0.1"
+enableStaticServing = false
+enableCORS = true
+enableXsrfProtection = true
