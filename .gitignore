@@ -10,3 +10,4 @@ AGENT.*
 
 # Generated forensic data
 outputs/
+classroom_data/
